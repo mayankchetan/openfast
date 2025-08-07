@@ -39,6 +39,10 @@ typedef     ^             ^                     IntKi                RandSeed   
 typedef     ^             ^                     IntKi                RandSeedAry       {:}
 typedef     ^             ^              CHARACTER(6)                RNG_type
 
+typedef   NWTC_Library  PostHookType    LOGICAL                  HasPostHooks       -   .FALSE.  -   "Flag indicating if post hooks are specified"
+typedef     ^             ^               CHARACTER(1024)          SuccessHook        -   ""       -   "Command to execute on success"
+typedef     ^             ^               CHARACTER(1024)          FailureHook        -   ""       -   "Command to execute on failure"
+
 #-------------------------------------------------------------------------------
 # Module Variables
 #-------------------------------------------------------------------------------

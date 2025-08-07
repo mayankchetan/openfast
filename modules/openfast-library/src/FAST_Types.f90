@@ -231,6 +231,7 @@ IMPLICIT NONE
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: WS_TSR      !< List of WindSpeed or TSRs (depending on WindSpeedOrTSR setting) for aeromap generation [(m/s or -)]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: Pitch      !< List of pitch angles for aeromap generation [(rad)]
     INTEGER(IntKi)  :: GearBox_index = 0_IntKi      !< Index to gearbox rotation in state array (for steady-state calculations) [-]
+    TYPE(PostHookType)  :: PostHooks      !< Post-completion hook configuration [-]
   END TYPE FAST_ParameterType
 ! =======================
 ! =========  FAST_LinFileType  =======
@@ -1296,6 +1297,9 @@ subroutine FAST_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
       DstParamData%Pitch = SrcParamData%Pitch
    end if
    DstParamData%GearBox_index = SrcParamData%GearBox_index
+   call NWTC_Library_CopyPostHookType(SrcParamData%PostHooks, DstParamData%PostHooks, CtrlCode, ErrStat2, ErrMsg2)
+   call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
+   if (ErrStat >= AbortErrLev) return
 end subroutine
 
 subroutine FAST_DestroyParam(ParamData, ErrStat, ErrMsg)
@@ -1339,6 +1343,8 @@ subroutine FAST_DestroyParam(ParamData, ErrStat, ErrMsg)
    if (allocated(ParamData%Pitch)) then
       deallocate(ParamData%Pitch)
    end if
+   call NWTC_Library_DestroyPostHookType(ParamData%PostHooks, ErrStat2, ErrMsg2)
+   call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
 end subroutine
 
 subroutine FAST_PackParam(RF, Indata)
@@ -1454,6 +1460,7 @@ subroutine FAST_PackParam(RF, Indata)
    call RegPackAlloc(RF, InData%WS_TSR)
    call RegPackAlloc(RF, InData%Pitch)
    call RegPack(RF, InData%GearBox_index)
+   call NWTC_Library_PackPostHookType(RF, InData%PostHooks) 
    if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
@@ -1573,6 +1580,7 @@ subroutine FAST_UnPackParam(RF, OutData)
    call RegUnpackAlloc(RF, OutData%WS_TSR); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%Pitch); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%GearBox_index); if (RegCheckErr(RF, RoutineName)) return
+   call NWTC_Library_UnpackPostHookType(RF, OutData%PostHooks) ! PostHooks 
 end subroutine
 
 subroutine FAST_CopyLinFileType(SrcLinFileTypeData, DstLinFileTypeData, CtrlCode, ErrStat, ErrMsg)

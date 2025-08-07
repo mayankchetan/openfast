@@ -4409,6 +4409,53 @@ END SUBROUTINE CheckR8Var
    END SUBROUTINE ProgWarn 
 
 !=======================================================================
+!> This routine executes post-completion hooks based on simulation outcome.
+!! \param PostCmds The post-completion hook structure
+!! \param IsSuccess True for success, False for failure
+!! \param ErrStat Error status (output)
+!! \param ErrMsg Error message (output)
+   SUBROUTINE ExecutePostCompletionHook ( PostHooks, IsSuccess, ErrStat, ErrMsg )
+
+      TYPE(PostHookType),            INTENT(IN)    :: PostHooks   !< Post-completion hook data
+      LOGICAL,                       INTENT(IN)    :: IsSuccess  !< True for success, False for failure
+      INTEGER(IntKi),                INTENT(OUT)   :: ErrStat    !< Error status of the operation
+      CHARACTER(*),                  INTENT(OUT)   :: ErrMsg     !< Error message if ErrStat /= ErrID_None
+
+      CHARACTER(2048)                               :: Hook    ! The hook to execute
+      INTEGER(IntKi)                                :: stat       ! system hook status
+
+      ! Initialize outputs
+      ErrStat = ErrID_None
+      ErrMsg  = ""
+
+      ! Skip if no post-completion hooks are configured
+      IF ( .NOT. PostHooks%HasPostHooks ) RETURN
+
+      ! Select the appropriate hook based on success/failure
+      IF ( IsSuccess ) THEN
+         Hook = PostHooks%SuccessHook
+      ELSE
+         Hook = PostHooks%FailureHook
+      END IF
+
+      ! Skip if hook is empty
+      IF ( LEN_TRIM(Hook) == 0 ) RETURN
+
+      CALL WrOver( "" )  ! BlankLine contains MaxWrScrLen spaces
+      CALL WrScr ( ' Executing post-completion hook: '//TRIM(Hook) )
+
+      ! Execute the hook using SYSTEM intrinsic
+      CALL SYSTEM( TRIM(Hook), stat )
+      CALL WrOver( "" )  ! BlankLine contains MaxWrScrLen spaces
+
+      IF ( stat /= 0 ) THEN
+         ErrStat = ErrID_Warn
+         ErrMsg  = "Post-completion hook returned non-zero exit status: "//TRIM(Num2LStr(stat))
+      END IF
+
+   END SUBROUTINE ExecutePostCompletionHook
+
+!=======================================================================
 !> \copydoc nwtc_io::int2lstr
    FUNCTION R2LStr4 ( Num, Fmt_in )
 

@@ -3343,6 +3343,37 @@ SUBROUTINE FAST_ReadPrimaryFile( InputFile, p, m_FAST, OverrideAbortErrLev, ErrS
 
       END IF
 
+   !---------------------- POST-COMPLETION COMMANDS --------------------------------
+   ! Try to read optional post-completion commands (after END)
+   ! These are completely optional for backward compatibility
+   
+   ! Initialize post-command structure
+   p%PostHooks%HasPostHooks = .FALSE.
+   p%PostHooks%SuccessHook = ''
+   p%PostHooks%FailureHook = ''
+
+   ! Try to read success command (optional)
+   CALL ReadStr( UnIn, InputFile, p%PostHooks%SuccessHook, "PostSuccessCmd", "Command to execute on successful completion (optional)", ErrStat2, ErrMsg2, UnEc)
+   if (ErrStat2 == ErrID_None) then
+      ! Try to read failure command (optional) 
+      CALL ReadStr( UnIn, InputFile, p%PostHooks%FailureHook, "PostFailureCmd", "Command to execute on failure (optional)", ErrStat2, ErrMsg2, UnEc)
+      ! If failure command read fails, we don't treat it as an error - it's optional
+   end if
+   ! If success command read fails, we don't treat it as an error - both commands are optional
+   
+   ! Mark that we have post commands if at least one is specified
+   if (LEN_TRIM(p%PostHooks%SuccessHook) > 0 .or. LEN_TRIM(p%PostHooks%FailureHook) > 0) then
+      p%PostHooks%HasPostHooks = .TRUE.
+      
+      ! Write to echo file if enabled
+      if (UnEc > 0) then
+         write(UnEc, '(A)') ''
+         write(UnEc, '(A)') '!---------------------- POST-COMPLETION COMMANDS --------------------------------'
+         write(UnEc, '(A,A)') 'PostSuccessCmd: ', TRIM(p%PostHooks%SuccessHook)
+         write(UnEc, '(A,A)') 'PostFailureCmd:  ', TRIM(p%PostHooks%FailureHook)
+      end if
+   end if
+
    call cleanup()
    RETURN
 
@@ -6823,6 +6854,7 @@ SUBROUTINE ExitThisProgram_T( Turbine, ErrLevel_in, StopTheProgram, ErrLocMsg, S
      CALL WrScr(trim(SimMsg))
 #else
       if (StopTheProgram) then
+         CALL ExecutePostCompletionHook(Turbine%p_FAST%PostHooks, (ErrorLevel < AbortErrLev), ErrStat, ErrMsg) ! execute post-completion commands before aborting program
          CALL ProgAbort(SimMsg, TrapErrors=.FALSE., TimeWait=3._ReKi)  ! wait 3 seconds (in case they double-clicked and got an error)
       else
          CALL WrScr(trim(SimMsg))
@@ -6842,6 +6874,8 @@ SUBROUTINE ExitThisProgram_T( Turbine, ErrLevel_in, StopTheProgram, ErrLocMsg, S
 
    ! Close summary file if opened
    IF (UnSum > 0) CLOSE(UnSum)
+
+   CALL ExecutePostCompletionHook(Turbine%p_FAST%PostHooks, (ErrorLevel < AbortErrLev), ErrStat, ErrMsg)
 
    if (StopTheProgram) then
 #if (defined COMPILE_SIMULINK || defined COMPILE_LABVIEW)

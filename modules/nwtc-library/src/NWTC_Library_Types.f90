@@ -117,6 +117,13 @@ IMPLICIT NONE
     CHARACTER(6)  :: RNG_type 
   END TYPE NWTC_RandomNumber_ParameterType
 ! =======================
+! =========  PostHookType  =======
+  TYPE, PUBLIC :: PostHookType
+    LOGICAL  :: HasPostHooks = .FALSE.      !< Flag indicating if post hooks are specified [-]
+    CHARACTER(1024)  :: SuccessHook      !< Command to execute on success [-]
+    CHARACTER(1024)  :: FailureHook      !< Command to execute on failure [-]
+  END TYPE PostHookType
+! =======================
 ! =========  DatLoc  =======
   TYPE, PUBLIC :: DatLoc
     INTEGER(IntKi)  :: Num = 0      !< Mesh number in module [-]
@@ -623,6 +630,50 @@ subroutine NWTC_Library_UnPackNWTC_RandomNumber_ParameterType(RF, OutData)
    call RegUnpack(RF, OutData%RandSeed); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%RandSeedAry); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%RNG_type); if (RegCheckErr(RF, RoutineName)) return
+end subroutine
+
+subroutine NWTC_Library_CopyPostHookType(SrcPostHookTypeData, DstPostHookTypeData, CtrlCode, ErrStat, ErrMsg)
+   type(PostHookType), intent(in) :: SrcPostHookTypeData
+   type(PostHookType), intent(inout) :: DstPostHookTypeData
+   integer(IntKi),  intent(in   ) :: CtrlCode
+   integer(IntKi),  intent(  out) :: ErrStat
+   character(*),    intent(  out) :: ErrMsg
+   character(*), parameter        :: RoutineName = 'NWTC_Library_CopyPostHookType'
+   ErrStat = ErrID_None
+   ErrMsg  = ''
+   DstPostHookTypeData%HasPostHooks = SrcPostHookTypeData%HasPostHooks
+   DstPostHookTypeData%SuccessHook = SrcPostHookTypeData%SuccessHook
+   DstPostHookTypeData%FailureHook = SrcPostHookTypeData%FailureHook
+end subroutine
+
+subroutine NWTC_Library_DestroyPostHookType(PostHookTypeData, ErrStat, ErrMsg)
+   type(PostHookType), intent(inout) :: PostHookTypeData
+   integer(IntKi),  intent(  out) :: ErrStat
+   character(*),    intent(  out) :: ErrMsg
+   character(*), parameter        :: RoutineName = 'NWTC_Library_DestroyPostHookType'
+   ErrStat = ErrID_None
+   ErrMsg  = ''
+end subroutine
+
+subroutine NWTC_Library_PackPostHookType(RF, Indata)
+   type(RegFile), intent(inout) :: RF
+   type(PostHookType), intent(in) :: InData
+   character(*), parameter         :: RoutineName = 'NWTC_Library_PackPostHookType'
+   if (RF%ErrStat >= AbortErrLev) return
+   call RegPack(RF, InData%HasPostHooks)
+   call RegPack(RF, InData%SuccessHook)
+   call RegPack(RF, InData%FailureHook)
+   if (RegCheckErr(RF, RoutineName)) return
+end subroutine
+
+subroutine NWTC_Library_UnPackPostHookType(RF, OutData)
+   type(RegFile), intent(inout)    :: RF
+   type(PostHookType), intent(inout) :: OutData
+   character(*), parameter            :: RoutineName = 'NWTC_Library_UnPackPostHookType'
+   if (RF%ErrStat /= ErrID_None) return
+   call RegUnpack(RF, OutData%HasPostHooks); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%SuccessHook); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%FailureHook); if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
 subroutine NWTC_Library_CopyDatLoc(SrcDatLocData, DstDatLocData, CtrlCode, ErrStat, ErrMsg)
