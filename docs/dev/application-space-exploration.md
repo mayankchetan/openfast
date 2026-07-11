@@ -405,7 +405,104 @@ pass rather than the first project.
 
 ---
 
-## 6. Honest uncertainties
+## 6. Scenario: singletons lifted + a multibody dynamics module
+
+**Assumptions (counterfactual, not a plan):** (1) the G1 rigidity is removed —
+instance counts become configuration data rather than named `FAST_TurbineType`
+fields; (2) a multibody dynamics (MBD) module of the Chrono class joins the
+module library: rigid bodies, joints/constraints, contact, force elements, and
+(if Chrono specifically) ANCF cable/shell flexible elements and static solves.
+Everything below is speculation conditioned on those two assumptions.
+
+### 6.1 Effect on the gap map
+
+| Gap | Status under the scenario |
+|---|---|
+| G1 multi-instance | removed by assumption |
+| G5 contact/joints | removed — this is what MBD engines are for |
+| G7 PTO element | mostly removed — MBD force elements between bodies; residual glue work is the ServoDyn control port + power bookkeeping |
+| G3 vehicle frame | **half removed.** MBD supplies the free 6-DOF vehicle EOM (and much of G8 statics). The environment half remains: InflowWind/SeaState serve earth-fixed grids, so ships underway and long-range kites are still unfed. |
+| G8 trim/statics | largely removed (MBD static solve), except aero-coupled trim (hover trim, sail trim) which needs glue support |
+| G6 membranes/nets | engine-dependent: covered if the MBD brings ANCF cables/shells; untouched if rigid-body-only |
+| G4 motion-dependent bluff-body aero | **untouched — becomes the single dominant gap in the map** |
+| G2 user topology | reduced in practice: an MBD hub absorbs much wiring diversity (everything exchanges loads/motions with MBD bodies), but the 20 pair-rule builders remain the mechanism |
+| G9 plates/shells | partially covered (MBD flexible bodies + ExtPtfm superelements) |
+
+### 6.2 Effect on the shortlist — the two orderings largely merge
+
+The A-vs-B tension in §5 existed mostly *because* G1/G5 made the
+architecture-stressing candidates expensive. With both gone:
+
+1. **FOWT + WEC hybrid (5) becomes the clear first build.** N HydroDyn + an
+   MBD-hosted PTO is assembly, not development; it degrades to today's FOWT
+   for regression; and it immediately forces the scenario's new hard question
+   (§6.4).
+2. **Floating solar (4) jumps to top-tier** — hinges and instance counts were
+   its only blockers. Hundreds of hinged Morison floats is now the purest
+   scale test of data-driven instancing, and it is cheap.
+3. **Multi-rotor eVTOL (25) moves from "eventual benchmark" to near-term.**
+   MBD provides the airframe EOM; N AeroDyn is unlocked; a local InflowWind
+   box is adequate for hover/low-speed flight, so the moving-frame gap bites
+   less than for ships. Residual blockers shrink to aero-coupled trim and
+   rotor–rotor interference — load-model-sized, not architecture-sized.
+4. **Crane/heavy-lift (15) and pantograph–catenary (29) graduate from C to B.**
+5. **Long-span bridge (19) and WASP ship (11) do not move.** Their blockers
+   (G4 flutter aero; earth-fixed environment window) are untouched. The
+   recommendation inverts: stop treating them as applications to attempt and
+   treat their blockers as the next two capability investments — a
+   motion-dependent section-aero module (which needs *zero* architectural
+   change; it is just a new module in the existing pattern) and a translating
+   environment window.
+6. **The old A-list winners (guyed masts 18, aquaculture 16) keep their
+   feasibility but lose their purpose** — they validated assembly-from-stock
+   under today's constraints and exercise none of the new machinery.
+   Aquaculture stays interesting only if the MBD engine brings ANCF nets.
+
+### 6.3 Applications newly opened by the scenario
+
+Systems that did not make the §2 catalog (or sat at C-fit) because
+multi-instance + articulation/contact were prohibitive, and that become B-fit
+or better under the scenario:
+
+| # | New candidate | Sketch | Still missing |
+|---|---|---|---|
+| N1 | Articulated-attenuator WECs (Pelamis-class) | chain of MBD bodies + hinge PTOs, N HydroDyn segments, SeaState | nothing structural — the canonical MBD-WEC |
+| N2 | Very large floating structures: pontoon bridges, floating breakwaters, floating airfields/piers | many hinged/moored modules, N HydroDyn, MoorDyn grid | hydroelastic (wave-structure) refinement; G4-in-water for current |
+| N3 | Marine installation & operations: float-over, jack-up + crane lifts, blade-mating with tuglines | multi-vessel MBD + contact/fenders + MoorDyn riggings + SeaState/InflowWind | operability criteria layer; moving-frame if transiting |
+| N4 | Wave gliders / two-body tethered wave-propelled vehicles | surface float + subsurface glider as MBD pair, HydroDyn ×2, MoorDyn umbilical | forward-speed environment window for long transits |
+| N5 | Multi-vessel mooring/offloading (ship-to-ship, FSRU + shuttle) | 2+ hulls (HydroDyn ×N or ExtPtfm ×N), fender contact via MBD, shared MoorDyn | maneuvering hull forces (G4-adjacent) |
+| N6 | Deep-sea mining vertical transport (riser + buffer + collector) | vessel + MoorDyn/BeamDyn riser string + MBD collector vehicle on seabed | granular seabed interaction — genuinely new physics; ties to the stated "mining" direction |
+| N7 | Multi-kite / stacked-kite AWE systems on shared tethers | N wings (MBD bodies + AeroDyn FVW), branched MoorDyn tether tree | control surfaces; aero-coupled trim; wake interaction between kites |
+| N8 | Shipboard UAV launch & recovery | vessel (HydroDyn/ExtPtfm) + free-flying MBD vehicle + N rotors + deck contact | relative-motion guidance layer; local airwake model |
+| N9 | Offshore robotics / manipulators for O&M on floating assets | platform + MBD arm chain + contact with workpiece | task-space control vocabulary via DLL seam |
+| N10 | Generalized drifting-ice fields | N ice floes as MBD contact bodies against structure — would *replace* the bespoke per-leg IceDyn pattern with the generic machinery | ice fracture/crushing constitutive models stay bespoke |
+
+Pattern worth naming: almost every N-entry is *marine operations and
+marine-energy adjacency* — the scenario disproportionately expands the ocean
+portfolio, because that is where articulation, contact, and N-body clusters
+were the binding constraints. The aerospace side (N7, N8) expands only where
+flight stays short-range; anything that *travels* still waits on the
+environment-window half of G3.
+
+### 6.4 The new critical question the scenario creates
+
+How the MBD module couples to the ModVar tight-coupling solver. The current
+substrate assumes modules expose states (and Jacobians, for TC) to a
+glue-level solve; an MBD engine with its own integrator and constraint solver
+is naturally a *co-simulation* partner — which drags exactly the stiff,
+tightly-connected systems the MBD was bought for (hinged rafts, PTOs, fenders)
+back toward loose coupling and its stability limits. All in-tree precedents
+for outsourcing a physics domain (OrcaFlexInterface, ExtLoads/ExternalInflow)
+are loose seams. The first architecture-stress test under this scenario is
+therefore not an application at all: it is candidate 5 (FOWT+WEC) run both
+ways — MBD as loosely-coupled external engine vs. any path to Jacobian
+exchange — to decide between two futures: **MBD as universal structural
+backbone** (the HydroChrono pattern generalized, ED/BeamDyn/SubDyn demoted to
+optional specialists) vs. **MBD as specialist module** for joints/contact with
+the existing structural stack remaining the backbone. The §5 portfolio advice
+holds either way; which future wins determines everything downstream of it.
+
+## 7. Honest uncertainties
 
 - All "Fit" grades and module maps are desk analysis against Registry files and
   user docs; none has been assembled or run. Hidden singleton assumptions inside
@@ -433,6 +530,9 @@ substantially revised before this work starts.
   static equilibrium/trim solve, G9 plate/shell structures).
 - **A1–A5 / B1–B5** — shortlist ranks in §5 orderings A (least modification) and
   B (architecture stress).
+- **N1–N10** — applications newly opened under the §6 scenario (singletons
+  lifted + MBD module); **MBD** — multibody dynamics; **ANCF** — absolute nodal
+  coordinate formulation (Chrono's flexible cable/shell elements).
 - **Fit A/B/C** — catalog grades in §2 (stock / one modification / new
   capability class).
 - **StC** — ServoDyn structural control element (tuned mass damper family);
