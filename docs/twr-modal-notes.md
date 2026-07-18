@@ -7,6 +7,17 @@ calibration decided during Task 5 (Global Constraints "option 2",
 
 ## Coupled damping construction (item 9)
 
+> **Superseded numbers below** — the `c_ij up to ~0.6` and mode-3 frequency
+> mismatch figures quoted in this section are the *pre-enrichment*
+> (2026-07-17) diagnostics. They were superseded by the 2026-07-18
+> enriched-metric fix (see "Enriched calibration metric and corrected
+> delivered-zeta gate" below), which drops `max c_ij` to ~4e-4 and the
+> frequency mismatch to <2% on the same case. The damping-construction
+> *methodology* described here (the `C = M*Phi*diag(...)*Phi^T*M` identity
+> and the fatal delivered-zeta gate) is still current; only the calibration
+> *metric* it's built from changed. Read the numbers below as historical
+> motivation, not current behavior.
+
 The legacy tower damping model calibrates each of the two hard-coded FA/SS
 modes independently:
 
@@ -181,6 +192,15 @@ a full-file grep. With the fix, `5MW_modal_fa3_noaero`, `5MW_modal_ss3_noaero`,
 and full `5MW_modal_noaero`/`5MW_modal` (3+3 tower modes) all run cleanly to
 `TMax=60s` with zero NaN.
 
+**Note on append order (re-review I2):** the original plan text for item 2
+described rebuilding `p%PH`/`p%PM` "with the same interleaved-pair loop as
+`SetTowerDOFMap` (nPair + remainders)." The mode-3+ append above instead
+appends **block-ordered** (all extra FA modes, then all extra SS modes), not
+interleaved. This is an adjudicated, deliberate deviation, not an oversight:
+every `p%PH`/`p%PM` consumer is order-agnostic (grep-verified, see above), so
+block order is functionally equivalent to interleaved order and was chosen
+for simplicity of the append loop.
+
 **Correction to an earlier claim.** Fix-round 2's `task-5-report.md` item 2
 states "PH/PM order at 2+2 equals legacy exactly: verified" and this was
 read by later sessions as covering `p%PH`/`p%PM` membership generally. That
@@ -221,3 +241,22 @@ for the full diagnosis.
   mapping, not this constructor). See "Root cause of the open
   `TwFAModes/TwSSModes>=3` NaN..." above and
   `.superpowers/sdd/nan-rootcause-report.md`.
+- **2026-07-18** (re-review fix round, findings C1/I1/I2/M1/M2): fixed a
+  Critical out-of-bounds defect (`p%DOF_TFA(2)`/`p%DOF_TSS(2)`, and even
+  `p%DOF_TFA(1)`/`p%DOF_TSS(1)`, read unconditionally in `ED_CalcOutput`'s
+  `Q_TFA*`/`QD_TFA*`/`QD2_TFA*` block and in `Init_DOFparameters`'s base
+  `p%PH`/`p%PM` prefix, both reachable whenever a modal-path direction
+  requests fewer than 2 tower modes — a legal, parser-accepted deck).
+  `ED_CalcOutput` now guards each slot on `p%NTwFAModes`/`p%NTwSSModes` and
+  reports `0.0` for a mode that isn't part of the model; `Init_DOFparameters`
+  now builds the base `p%PH`/`p%PM` prefix from only the tower DOFs actually
+  present (`nBaseFA`/`nBaseSS = MIN(NTwFAModes/NTwSSModes, 2)`), sizing
+  `p%NPH`/`p%NPM` accordingly. Both changes are no-ops on the legacy path
+  (`NTwFAModes=NTwSSModes=2` always) — gate stays bit-exact. Also added a
+  `-fcheck=bounds` verification build (two new fixtures,
+  `5MW_modal_fa1only_noaero` and `5MW_modal_n1_noaero`, both TwFAModes and/or
+  TwSSModes `<2`) confirming zero bounds violations; added an `ErrID_Warn`
+  for the M1 silent-skip edge case in `TwrModalDampingAndChecks`'s MAC
+  pairing loop; added the I2/M2 notes above. See
+  `.superpowers/sdd/task-5-rereview.md` and `.superpowers/sdd/task-5-report.md`
+  ("Re-review fix round") for full findings and verification evidence.
