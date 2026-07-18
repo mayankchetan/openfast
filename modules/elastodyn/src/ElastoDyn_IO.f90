@@ -2107,7 +2107,12 @@ SUBROUTINE ReadTowerFile( TwrFile, InputFileData, UnEc, ErrStat, ErrMsg )
       ! inspection; when it is not a TwrShapeMod line, its text is simply discarded
       ! here exactly as the old ReadCom call discarded it, so the legacy path stays
       ! byte-identical (same READ(UnIn,'(A)') statement, same file-pointer advance).
-   CALL ReadStr ( UnIn, TwrFile, Line, 'heading for tower parameters', 'heading for tower parameters, or the TwrShapeMod switch', ErrStat2, ErrMsg2, UnEc )
+      ! NOTE: UnEc is suppressed on this call (pass -1) because ReadStr's own echo
+      ! uses the labeled Ec_StrFrmt format, not the raw-line format ReadCom used for
+      ! this line; the correct echo (matching whichever branch this line turns out
+      ! to be) is written explicitly below instead, so the legacy echo stays
+      ! byte-identical to the old ReadCom behavior.
+   CALL ReadStr ( UnIn, TwrFile, Line, 'heading for tower parameters', 'heading for tower parameters, or the TwrShapeMod switch', ErrStat2, ErrMsg2, -1_IntKi )
       CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
       IF ( ErrStat >= AbortErrLev ) THEN
          CALL Cleanup()
@@ -2133,7 +2138,18 @@ SUBROUTINE ReadTowerFile( TwrFile, InputFileData, UnEc, ErrStat, ErrMsg )
             CALL Cleanup()
             RETURN
          END IF
+         ! Modal branch: echo this line the way ReadVar/ReadStr echo a named variable
+         ! (same labeled format ReadStr itself would have used, so the modal echo file
+         ! looks conventional).
+         IF ( UnEc > 0 )  WRITE (UnEc,Ec_StrFrmt)  'TwrShapeMod', 'heading for tower parameters, or the TwrShapeMod switch', '"'//TRIM( Line )//'"'
+      ELSE
+         ! Legacy branch: echo exactly as the old ReadCom call would have.
+         IF ( UnEc > 0 )  WRITE (UnEc,'(A)')  TRIM(Line)
       END IF
+   ELSE
+      ! Legacy branch (fewer than 2 tokens on the line): echo exactly as the old
+      ! ReadCom call would have.
+      IF ( UnEc > 0 )  WRITE (UnEc,'(A)')  TRIM(Line)
    END IF
 
 
