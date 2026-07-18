@@ -1403,10 +1403,34 @@ SUBROUTINE ED_CalcOutput( t, u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg )
    m%AllOuts( Q_RFrl   ) = x%QT(   p%DOF_RFrl    )
    m%AllOuts( Q_TFrl   ) = x%QT(   p%DOF_TFrl    )
    m%AllOuts( Q_Yaw    ) = x%QT(   p%DOF_Yaw     )
-   m%AllOuts( Q_TFA1   ) = x%QT(   p%DOF_TFA(1)    )
-   m%AllOuts( Q_TSS1   ) = x%QT(   p%DOF_TSS(1)    )
-   m%AllOuts( Q_TFA2   ) = x%QT(   p%DOF_TFA(2)    )
-   m%AllOuts( Q_TSS2   ) = x%QT(   p%DOF_TSS(2)    )
+   ! re-review C1: p%DOF_TFA/p%DOF_TSS are allocated to exactly p%NTwFAModes/
+   ! p%NTwSSModes elements (SetTowerDOFMap); the modal path allows either count
+   ! to be as low as 0 (ElastoDyn_IO.f90 validates only TwFAModes+TwSSModes>=1),
+   ! so an unconditional DOF_TFA(1)/DOF_TFA(2)/DOF_TSS(1)/DOF_TSS(2) read here is
+   ! out-of-bounds whenever the requesting direction has fewer modes than that
+   ! slot needs. Guard on mode count; report 0.0 for a mode slot that isn't part
+   ! of the model (consistent with m%AllOuts' zero-initialized default for
+   ! channels that don't apply).
+   IF ( p%NTwFAModes >= 1 ) THEN
+      m%AllOuts( Q_TFA1   ) = x%QT(   p%DOF_TFA(1)    )
+   ELSE
+      m%AllOuts( Q_TFA1   ) = 0.0
+   END IF
+   IF ( p%NTwSSModes >= 1 ) THEN
+      m%AllOuts( Q_TSS1   ) = x%QT(   p%DOF_TSS(1)    )
+   ELSE
+      m%AllOuts( Q_TSS1   ) = 0.0
+   END IF
+   IF ( p%NTwFAModes >= 2 ) THEN
+      m%AllOuts( Q_TFA2   ) = x%QT(   p%DOF_TFA(2)    )
+   ELSE
+      m%AllOuts( Q_TFA2   ) = 0.0
+   END IF
+   IF ( p%NTwSSModes >= 2 ) THEN
+      m%AllOuts( Q_TSS2   ) = x%QT(   p%DOF_TSS(2)    )
+   ELSE
+      m%AllOuts( Q_TSS2   ) = 0.0
+   END IF
    m%AllOuts( Q_Sg     ) = x%QT(   DOF_Sg      )
    m%AllOuts( Q_Sw     ) = x%QT(   DOF_Sw      )
    m%AllOuts( Q_Hv     ) = x%QT(   DOF_Hv      )
@@ -1422,10 +1446,27 @@ SUBROUTINE ED_CalcOutput( t, u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg )
    m%AllOuts( QD_RFrl  ) = x%QDT(  p%DOF_RFrl    )
    m%AllOuts( QD_TFrl  ) = x%QDT(  p%DOF_TFrl    )
    m%AllOuts( QD_Yaw   ) = x%QDT(  p%DOF_Yaw     )
-   m%AllOuts( QD_TFA1  ) = x%QDT(  p%DOF_TFA(1)    )
-   m%AllOuts( QD_TSS1  ) = x%QDT(  p%DOF_TSS(1)    )
-   m%AllOuts( QD_TFA2  ) = x%QDT(  p%DOF_TFA(2)    )
-   m%AllOuts( QD_TSS2  ) = x%QDT(  p%DOF_TSS(2)    )
+   ! re-review C1 (see the Q_TFA1/Q_TSS1/Q_TFA2/Q_TSS2 guard above -- same reasoning)
+   IF ( p%NTwFAModes >= 1 ) THEN
+      m%AllOuts( QD_TFA1  ) = x%QDT(  p%DOF_TFA(1)    )
+   ELSE
+      m%AllOuts( QD_TFA1  ) = 0.0
+   END IF
+   IF ( p%NTwSSModes >= 1 ) THEN
+      m%AllOuts( QD_TSS1  ) = x%QDT(  p%DOF_TSS(1)    )
+   ELSE
+      m%AllOuts( QD_TSS1  ) = 0.0
+   END IF
+   IF ( p%NTwFAModes >= 2 ) THEN
+      m%AllOuts( QD_TFA2  ) = x%QDT(  p%DOF_TFA(2)    )
+   ELSE
+      m%AllOuts( QD_TFA2  ) = 0.0
+   END IF
+   IF ( p%NTwSSModes >= 2 ) THEN
+      m%AllOuts( QD_TSS2  ) = x%QDT(  p%DOF_TSS(2)    )
+   ELSE
+      m%AllOuts( QD_TSS2  ) = 0.0
+   END IF
    m%AllOuts( QD_Sg    ) = x%QDT(  DOF_Sg      )
    m%AllOuts( QD_Sw    ) = x%QDT(  DOF_Sw      )
    m%AllOuts( QD_Hv    ) = x%QDT(  DOF_Hv      )
@@ -1441,10 +1482,27 @@ SUBROUTINE ED_CalcOutput( t, u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg )
    m%AllOuts( QD2_RFrl ) = m%QD2T( p%DOF_RFrl    )
    m%AllOuts( QD2_TFrl ) = m%QD2T( p%DOF_TFrl    )
    m%AllOuts( QD2_Yaw  ) = m%QD2T( p%DOF_Yaw     )
-   m%AllOuts( QD2_TFA1 ) = m%QD2T( p%DOF_TFA(1)    )
-   m%AllOuts( QD2_TSS1 ) = m%QD2T( p%DOF_TSS(1)    )
-   m%AllOuts( QD2_TFA2 ) = m%QD2T( p%DOF_TFA(2)    )
-   m%AllOuts( QD2_TSS2 ) = m%QD2T( p%DOF_TSS(2)    )
+   ! re-review C1 (see the Q_TFA1/Q_TSS1/Q_TFA2/Q_TSS2 guard above -- same reasoning)
+   IF ( p%NTwFAModes >= 1 ) THEN
+      m%AllOuts( QD2_TFA1 ) = m%QD2T( p%DOF_TFA(1)    )
+   ELSE
+      m%AllOuts( QD2_TFA1 ) = 0.0
+   END IF
+   IF ( p%NTwSSModes >= 1 ) THEN
+      m%AllOuts( QD2_TSS1 ) = m%QD2T( p%DOF_TSS(1)    )
+   ELSE
+      m%AllOuts( QD2_TSS1 ) = 0.0
+   END IF
+   IF ( p%NTwFAModes >= 2 ) THEN
+      m%AllOuts( QD2_TFA2 ) = m%QD2T( p%DOF_TFA(2)    )
+   ELSE
+      m%AllOuts( QD2_TFA2 ) = 0.0
+   END IF
+   IF ( p%NTwSSModes >= 2 ) THEN
+      m%AllOuts( QD2_TSS2 ) = m%QD2T( p%DOF_TSS(2)    )
+   ELSE
+      m%AllOuts( QD2_TSS2 ) = 0.0
+   END IF
    m%AllOuts( QD2_Sg   ) = m%QD2T( DOF_Sg      )
    m%AllOuts( QD2_Sw   ) = m%QD2T( DOF_Sw      )
    m%AllOuts( QD2_Hv   ) = m%QD2T( DOF_Hv      )
@@ -2233,6 +2291,9 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
    INTEGER(IntKi)                             :: nExtraTwr      ! fix-round 3: # of mode-3+ tower DOFs to append to p%PH/p%PM (0 on the legacy path)
    INTEGER(IntKi)                             :: idxPH          ! fix-round 3: next open p%PH slot when appending mode-3+ tower DOFs
    INTEGER(IntKi)                             :: idxPM          ! fix-round 3: next open p%PM(K,:) slot when appending mode-3+ tower DOFs
+   INTEGER(IntKi)                             :: nBaseFA        ! re-review C1: # of mode-1/2 FA tower DOFs actually present (0, 1, or 2); MIN(NTwFAModes,2)
+   INTEGER(IntKi)                             :: nBaseSS        ! re-review C1: # of mode-1/2 SS tower DOFs actually present (0, 1, or 2); MIN(NTwSSModes,2)
+   INTEGER(IntKi)                             :: nBasePM        ! re-review C1: per-blade p%PM element count before the mode-3+ append (same for every K)
    LOGICAL, ALLOCATABLE                       :: TwFADOF(:)     ! Local repack of TwFADOF1/TwFADOF2 (legacy) or all-enabled (modal), size p%NTwFAModes
    LOGICAL, ALLOCATABLE                       :: TwSSDOF(:)     ! Local repack of TwSSDOF1/TwSSDOF2 (legacy) or all-enabled (modal), size p%NTwSSModes
 
@@ -2420,14 +2481,31 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
    ! lists and sizes below are byte-identical to the pre-fix-round-3 legacy behavior;
    ! only the modal path (p%TwrShapeMod==1) with a 3rd+ requested mode in either
    ! direction gains the extra elements appended after the existing fixed prefix.
+   !
+   ! re-review C1: the base prefix itself must not unconditionally reference
+   ! p%DOF_TFA(2)/p%DOF_TSS(2) (or even p%DOF_TFA(1)/p%DOF_TSS(1)) -- the modal
+   ! path validates only TwFAModes>=0, TwSSModes>=0, TwFAModes+TwSSModes>=1
+   ! (ElastoDyn_IO.f90), and p%DOF_TFA/p%DOF_TSS are allocated to exactly
+   ! p%NTwFAModes/p%NTwSSModes elements (SetTowerDOFMap), so a direction
+   ! requesting fewer than 2 (or 0) modes made DOF_TFA(2)/DOF_TSS(2) (or
+   ! DOF_TFA(1)/DOF_TSS(1)) an out-of-bounds read here. nBaseFA/nBaseSS =
+   ! MIN(NTwFAModes,2)/MIN(NTwSSModes,2) is the number of low-order tower DOFs
+   ! actually included in the base prefix below -- identically 2/2 on the
+   ! legacy path (NTwFAModes=NTwSSModes=2 always, per the guard above), so the
+   ! base prefix's size/contents/order stay byte-identical to the pre-existing
+   ! legacy behavior. Consumers loop generically (DO I=1,p%NPH / p%NPM), so
+   ! omitting/appending entries is order-safe (same precedent as the mode-3+
+   ! append immediately below).
    nExtraTwr = MAX(p%NTwFAModes-2,0) + MAX(p%NTwSSModes-2,0)
+   nBaseFA   = MIN(p%NTwFAModes,2)
+   nBaseSS   = MIN(p%NTwSSModes,2)
 
    IF ( p%NumBl == 2 )  THEN ! 2-blader
-      p%NPH = 12 + nExtraTwr
-      p%NPM = 16 + nExtraTwr
+      p%NPH = 8  + nBaseFA + nBaseSS + nExtraTwr
+      p%NPM = 12 + nBaseFA + nBaseSS + nExtraTwr
    ELSE                    ! 3-blader
-      p%NPH = 11 + nExtraTwr
-      p%NPM = 15 + nExtraTwr
+      p%NPH = 7  + nBaseFA + nBaseSS + nExtraTwr
+      p%NPM = 11 + nBaseFA + nBaseSS + nExtraTwr
    ENDIF
 
    ALLOCATE ( p%PH(p%NPH),  p%PM(p%NumBl,p%NPM), STAT=ErrStat )
@@ -2436,19 +2514,75 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
       RETURN
    ENDIF
 
-   p%PH(1:11) = (/ DOF_R, DOF_P, DOF_Y, p%DOF_TFA(1), p%DOF_TSS(1), p%DOF_TFA(2), p%DOF_TSS(2), p%DOF_Yaw, p%DOF_RFrl, p%DOF_GeAz, p%DOF_DrTr /)
+   p%PH(1:3) = (/ DOF_R, DOF_P, DOF_Y /)
+   idxPH = 3
+   IF ( nBaseFA >= 1 ) THEN
+      idxPH = idxPH + 1
+      p%PH(idxPH) = p%DOF_TFA(1)
+   END IF
+   IF ( nBaseSS >= 1 ) THEN
+      idxPH = idxPH + 1
+      p%PH(idxPH) = p%DOF_TSS(1)
+   END IF
+   IF ( nBaseFA >= 2 ) THEN
+      idxPH = idxPH + 1
+      p%PH(idxPH) = p%DOF_TFA(2)
+   END IF
+   IF ( nBaseSS >= 2 ) THEN
+      idxPH = idxPH + 1
+      p%PH(idxPH) = p%DOF_TSS(2)
+   END IF
+   p%PH(idxPH+1:idxPH+4) = (/ p%DOF_Yaw, p%DOF_RFrl, p%DOF_GeAz, p%DOF_DrTr /)
+   idxPH = idxPH + 4
+
+   nBasePM = p%NPM - nExtraTwr   ! per-blade p%PM element count before the mode-3+ append (same for every K)
 
    IF ( p%NumBl == 2 )  THEN ! 2-blader (add p%DOF_Teet to the arrays)
-      p%PH(12) = p%DOF_Teet
-      idxPH = 12
+      idxPH = idxPH + 1
+      p%PH(idxPH) = p%DOF_Teet
       DO K = 1,p%NumBl ! Loop through all blades
-         p%PM(K,1:16) = (/ DOF_R, DOF_P, DOF_Y, p%DOF_TFA(1), p%DOF_TSS(1), p%DOF_TFA(2), p%DOF_TSS(2), p%DOF_Yaw, p%DOF_RFrl, p%DOF_GeAz, p%DOF_DrTr, &
+         p%PM(K,1:3) = (/ DOF_R, DOF_P, DOF_Y /)
+         idxPM = 3
+         IF ( nBaseFA >= 1 ) THEN
+            idxPM = idxPM + 1
+            p%PM(K,idxPM) = p%DOF_TFA(1)
+         END IF
+         IF ( nBaseSS >= 1 ) THEN
+            idxPM = idxPM + 1
+            p%PM(K,idxPM) = p%DOF_TSS(1)
+         END IF
+         IF ( nBaseFA >= 2 ) THEN
+            idxPM = idxPM + 1
+            p%PM(K,idxPM) = p%DOF_TFA(2)
+         END IF
+         IF ( nBaseSS >= 2 ) THEN
+            idxPM = idxPM + 1
+            p%PM(K,idxPM) = p%DOF_TSS(2)
+         END IF
+         p%PM(K,idxPM+1:idxPM+9) = (/ p%DOF_Yaw, p%DOF_RFrl, p%DOF_GeAz, p%DOF_DrTr, &
                         p%DOF_Teet,  p%DOF_BP(K) , p%DOF_BF(K,1) , p%DOF_BE(K,1)    , p%DOF_BF(K,2)          /)
       ENDDO
    ELSE  ! 3-blader
-      idxPH = 11
       DO K = 1,p%NumBl ! Loop through all blades
-         p%PM(K,1:15) = (/ DOF_R, DOF_P, DOF_Y, p%DOF_TFA(1), p%DOF_TSS(1), p%DOF_TFA(2), p%DOF_TSS(2), p%DOF_Yaw, p%DOF_RFrl, p%DOF_GeAz, p%DOF_DrTr, &
+         p%PM(K,1:3) = (/ DOF_R, DOF_P, DOF_Y /)
+         idxPM = 3
+         IF ( nBaseFA >= 1 ) THEN
+            idxPM = idxPM + 1
+            p%PM(K,idxPM) = p%DOF_TFA(1)
+         END IF
+         IF ( nBaseSS >= 1 ) THEN
+            idxPM = idxPM + 1
+            p%PM(K,idxPM) = p%DOF_TSS(1)
+         END IF
+         IF ( nBaseFA >= 2 ) THEN
+            idxPM = idxPM + 1
+            p%PM(K,idxPM) = p%DOF_TFA(2)
+         END IF
+         IF ( nBaseSS >= 2 ) THEN
+            idxPM = idxPM + 1
+            p%PM(K,idxPM) = p%DOF_TSS(2)
+         END IF
+         p%PM(K,idxPM+1:idxPM+8) = (/ p%DOF_Yaw, p%DOF_RFrl, p%DOF_GeAz, p%DOF_DrTr, &
                                    p%DOF_BP(K) , p%DOF_BF(K,1) , p%DOF_BE(K,1)    , p%DOF_BF(K,2)         /)
       ENDDO
    ENDIF
@@ -2464,8 +2598,7 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
       END DO
 
       DO K = 1,p%NumBl ! Loop through all blades
-         idxPM = 16
-         IF ( p%NumBl /= 2 ) idxPM = 15
+         idxPM = nBasePM
          DO I = 3, p%NTwFAModes
             idxPM = idxPM + 1
             p%PM(K,idxPM) = p%DOF_TFA(I)
@@ -7078,6 +7211,21 @@ SUBROUTINE TwrModalDampingAndChecks( Dir, N, MFull, KEff, DmpPct, FreqFE, C, Fre
                               ' is overdamped/defective (real state-matrix pole, MAC='//TRIM(Num2LStr(REAL(macbest,ReKi)))// &
                               ' against the requested mode shape) instead of a valid underdamped pair.', ErrStat, ErrMsg, RoutineName )
             RETURN
+         ELSE IF ( macbest >= 0.5_R8Ki .AND. assigned(rbest) ) THEN
+            ! re-review M1: this real pole best-correlates with mode rbest, but rbest was
+            ! already claimed by an earlier underdamped complex pair. Mathematically
+            ! unreachable for a well-posed, fully-paired (M,C,K) system (N complex pairs
+            ! consume all 2N eigenvalues), but not asserted against -- a defective/
+            ! degenerate (A,B) pencil could in principle produce it. Previously this was
+            ! silently dropped (J incremented, no diagnostic); flag it instead so a future
+            ! debugger isn't left guessing why a pole was neither fatal nor assigned.
+            CALL SetErrStat( ErrID_Warn, 'TwrModalDampingAndChecks: item 9 '//Dir//' real state-matrix pole '// &
+                              '(index J='//TRIM(Num2LStr(J))//') best-correlates with mode '//TRIM(Num2LStr(rbest))// &
+                              ' (MAC='//TRIM(Num2LStr(REAL(macbest,ReKi)))//') but that mode is already paired to an '// &
+                              'earlier underdamped complex pole; this real pole is being dropped unmatched. This '// &
+                              'combination is expected to be unreachable for a diagonalizable (M,C,K) system -- '// &
+                              'if seen, treat as evidence of a degenerate/defective state-matrix pencil.', &
+                              ErrStat, ErrMsg, RoutineName )
          END IF
          J = J + 1
       END IF
