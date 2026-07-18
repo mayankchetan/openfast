@@ -73,6 +73,75 @@ frequencies and the stiffness-tuner calibration path, not runtime dynamics
 or damping — the coupled construction above calibrates on the full matrices
 and is insensitive to `c_ij` by design.
 
+## Enriched calibration metric and corrected delivered-zeta gate (fix-round 2, 2026-07-18)
+
+The 2026-07-17 text above ("insensitive to `c_ij` by design") turned out to
+be wrong in one respect: the *isolated* linear-algebra identity is exact
+regardless of `c_ij`, but the 5-MW 3+3 modal smoke case showed that when
+`MTFA`/`MTSS` omit the tip static-moment/rotary-inertia mass terms, the
+`(KTFA+KTFAGrav, MTFA)` pair used to calibrate item 9 has "physical modes"
+that are a poor proxy for the true FE-solve modes (mode 3 calibrated at
+12.5 Hz vs the FE-solve's 5.2 Hz — a 139% error, not a subtle
+approximation). The isolated delivered-zeta identity still holds exactly on
+that fictitious reduced system, but that says nothing about the real
+multibody dynamics. A second, independent defect in the same round: the
+delivered-zeta gate paired state-matrix eigenvalue pairs to requested modes
+by ascending pole modulus (sort order), which let a real
+(overdamped/critically-damped) pole silently "pass" compared against the
+wrong mode's target (FA mode 3 delivered `zeta=1.0` against a `0.01`
+request, reported as `relerr=2.8e-10` because it was compared to the wrong
+number).
+
+Both are fixed:
+
+- **`MTFA`/`MTSS` enrichment**: the ED-metric mass now includes the same
+  tip static-moment and rotary-inertia terms `TwrTipInertia` already
+  computes for the FE solve — `MTFA(i,j) += TipS*(phi_i(L)*phi_j'(L) +
+  phi_i'(L)*phi_j(L)) + TipI*phi_i'(L)*phi_j'(L)` — on top of the existing
+  midpoint-lumped translation integral and the tip-mass term (already
+  present via `p%TwrTpMass`). `KTFAGrav`/`KTSSGrav` become full `N x N`
+  (not diagonal-only) on the modal path, so `KEff = KTFA+KTFAGrav` stays
+  consistent with the enriched mass. Legacy path (diagonal-only, no tip
+  terms) is untouched and stays bit-exact — this enrichment is modal-path
+  only, computed in `Coeff` right after the tower-node integration loop.
+  On the 5-MW 3+3 smoke case this drops `max c_ij` from ~0.62-0.64 to
+  ~4e-4 in both directions, and the item-8c downstream frequency check from
+  127-139% error on mode 3 to under 2% on every mode, both directions.
+- **8b thresholds tightened**: `ErrID_Warn` above `0.05`, `ErrID_Fatal`
+  above `0.1` (was warn-only above `0.3`) — with the enriched metric
+  matching the FE-solve metric, a large residual `c_ij` now indicates an
+  assembly/metric inconsistency, not an accepted approximation.
+- **Delivered-zeta gate pairing**: `LAPACK_DGGEV` now computes right
+  eigenvectors (`JOBVR='V'`), and each state-matrix pole is matched to its
+  requested mode by MAC (mass-weighted eigenvector correlation against
+  `phi_r` in the displacement partition), never by sort order. A pole whose
+  best MAC falls below `0.9`, a mode matched by more than one pole, or a
+  real (overdamped/defective) pole that best-correlates with a retained
+  mode are all `ErrID_Fatal`.
+
+**Open issue (not resolved by the above):** the 5-MW 3+3 modal smoke case
+still diverges to NaN during nonlinear time-marching (`t~0.17s` with
+`CompAero=CompServo=CompInflow=0`), even with `TwrFADmpM=TwrSSDmpM=0`
+(`C` identically zero) and on the pre-enrichment build — proving the
+instability is independent of the item-9 damping construction and of the
+calibration-metric mismatch this section describes. Bisection by mode count
+(`a1-golden/modal-cases/5MW_modal_n1_noaero`, `..._n2_noaero`,
+`..._fa3_noaero`, `..._ss3_noaero`) shows `TwFAModes=TwSSModes<=2` is
+stable (including via the internal FE eigensolve, not just the legacy
+polynomial path) and any direction requesting exactly 3 modes diverges
+regardless of the other direction's mode count. Root cause not identified;
+leading suspect is the axial-reduction (`AxRedTFA`/`AxRedTSS`,
+`TwrAxRedDisp`) geometric-shortening formulation, whose terms scale with
+the *square* of mode slope — for a tip-normalized (`phi(L)=1`) higher FE
+eigenmode the base curvature/slope is disproportionately large relative to
+tip amplitude, which could make the legacy small-curvature AxRed
+approximation break down for genuinely higher-order internal eigenmodes.
+Not root-caused to a specific line in this round; see
+`.superpowers/sdd/task-5-report.md`, "Fix round 2" section, for full
+evidence. This is a new, independent finding from the 2026-07-17/07-18
+damping-calibration diagnosis and needs its own design-level triage before
+`TwFAModes/TwSSModes >= 3` can be considered supported.
+
 ## Changelog
 
 - **2026-07-18** (`f/twr-modal`, Task 5): added `TwrShapeMod=modal` internal
@@ -82,3 +151,11 @@ and is insensitive to `c_ij` by design.
   ED-metric frequency cross-check, coupled damping-matrix construction with
   fatal delivered-zeta gate). Legacy `TwrShapeMod=0` (polynomial) path is
   unchanged and remains bit-exact (`a1-golden` 7-case gate).
+- **2026-07-18** (fix-round 2, Finding B adjudication): enriched
+  `MTFA`/`MTSS`/`KTFAGrav`/`KTSSGrav` with tip static-moment/rotary-inertia
+  cross terms so the item-9 calibration metric matches the FE-solve metric;
+  tightened item 8b to warn>0.05/fatal>0.1; fixed the delivered-zeta gate's
+  eigen-pairing to use MAC against the requested mode shape instead of sort
+  order. See "Enriched calibration metric..." above. Runtime NaN instability
+  at `TwFAModes/TwSSModes>=3` remains open (independent root cause, not a
+  damping-calibration defect) — see that section for evidence.
