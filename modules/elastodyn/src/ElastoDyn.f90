@@ -4752,6 +4752,8 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
    REAL(ReKi)                   :: TwstdSFOld(2,3,0:1)                             ! Previous TwstdSF (i.e., TwstdSF from the previous node)
    REAL(ReKi), ALLOCATABLE       :: TwFAMSh(:,:)                                    ! Repacked FA tower-mode-shape polynomial coefficients (coeff, mode)
    REAL(ReKi), ALLOCATABLE       :: TwSSMSh(:,:)                                    ! Repacked SS tower-mode-shape polynomial coefficients (coeff, mode)
+   REAL(R8Ki)                   :: TipMFA, TipSFA, TipIFA                          ! item 8b/9 (2026-07-18 REVISED): tip mass/static-moment/rotary-inertia (TwrTipInertia), FA direction, modal path only
+   REAL(R8Ki)                   :: TipMSS, TipSSS, TipISS                          ! item 8b/9 (2026-07-18 REVISED): tip mass/static-moment/rotary-inertia (TwrTipInertia), SS direction, modal path only
 
    INTEGER(IntKi)               :: I                                               ! Generic index.
    INTEGER(IntKi)               :: J                                               ! Loops through nodes / elements.
@@ -5316,17 +5318,36 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
 
 
       ! Integrate to find the gravitational-term of the generalized stiffness of the tower.
-      !   Ignore the cross-correlation terms of KTFAGrav (i.e. KTFAGrav(i,j) where i /= j)
-      !   and KTSSGrav since these terms will never be used.
+      !   Modal path (item 9, 2026-07-18 REVISED, fix-round 2 Finding B): full
+      !   N x N cross-stiffness KTFAGrav(i,j)/KTSSGrav(i,j) so KEff =
+      !   KTFA+KTFAGrav matches the enriched MTFA/MTSS metric used by item 9's
+      !   coupled-eigensystem calibration (a diagonal-only KEff paired with a
+      !   full MFull is itself an assembly inconsistency).
+      !   Legacy path (bit-exact, unchanged): ignore the cross-correlation
+      !   terms of KTFAGrav (i.e. KTFAGrav(i,j) where i /= j) and KTSSGrav
+      !   since these terms will never be used.
 
       ElmntStff      = -TMssAbvNd(J)*abs(p%DHNodes(J))*p%Gravity              ! Gravitational stiffness of tower element J
 
-      DO I = 1,p%NTwFAModes     ! Loop through all tower DOFs in one direction
-         KTFAGrav(I,I) = KTFAGrav(I,I) + ElmntStff*p%TwrFASF(I,J,1)**2
-      ENDDO
-      DO I = 1,p%NTwSSModes     ! Loop through all tower DOFs in one direction
-         KTSSGrav(I,I) = KTSSGrav(I,I) + ElmntStff*p%TwrSSSF(I,J,1)**2
-      ENDDO
+      IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+         DO I = 1,p%NTwFAModes
+            DO L = 1,p%NTwFAModes
+               KTFAGrav(I,L) = KTFAGrav(I,L) + ElmntStff*p%TwrFASF(I,J,1)*p%TwrFASF(L,J,1)
+            END DO
+         END DO
+         DO I = 1,p%NTwSSModes
+            DO L = 1,p%NTwSSModes
+               KTSSGrav(I,L) = KTSSGrav(I,L) + ElmntStff*p%TwrSSSF(I,J,1)*p%TwrSSSF(L,J,1)
+            END DO
+         END DO
+      ELSE
+         DO I = 1,p%NTwFAModes     ! Loop through all tower DOFs in one direction
+            KTFAGrav(I,I) = KTFAGrav(I,I) + ElmntStff*p%TwrFASF(I,J,1)**2
+         ENDDO
+         DO I = 1,p%NTwSSModes     ! Loop through all tower DOFs in one direction
+            KTSSGrav(I,I) = KTSSGrav(I,I) + ElmntStff*p%TwrSSSF(I,J,1)**2
+         ENDDO
+      END IF
 
 
       ! Integrate to find the tower axial reduction shape functions:
@@ -5367,6 +5388,44 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
 
 
    ENDDO ! J - Tower nodes / elements
+
+
+   ! item 8b/9 mass-metric enrichment (2026-07-18 REVISED, fix-round 2 Finding
+   ! B): add the tip static-moment and rotary-inertia cross terms
+   ! (TipS*(phi_i(L)*phi_j'(L)+phi_i'(L)*phi_j(L)) + TipI*phi_i'(L)*phi_j'(L))
+   ! to MTFA/MTSS -- the same TipS/TipI quantities TwrAssembleKM used to build
+   ! the FE mass matrix that TwrModalShapes solved against (TwrTipInertia).
+   ! TipM is already folded into MTFA/MTSS via p%TwrTpMass above (identical to
+   ! TwrTipInertia's TipM for this deck's RFrlMass=BoomMass=TFinMass=0
+   ! convention -- p%RotMass = p%HubMass + sum(p%BldMass), so p%TwrTpMass =
+   ! YawBrMass+NacMass+HubMass+NumBl*BldMass = TwrTipInertia's TipM). Without
+   ! this enrichment MTFA/MTSS omit the entire tip-rotary-inertia term (order
+   ! of the whole modal mass, growing with tip slope/mode number), which is
+   ! exactly the missing-physics signature diagnosed in fix-round 2 (FreqED
+   ! vs FreqFE 127-139% high on mode 3, max c_ij ~0.62-0.64). Modal path only
+   ! -- legacy path (which never allocates/uses these cross terms) is
+   ! untouched.
+   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+      CALL TwrTipInertia( p, InputFileData, 'FA', TipMFA, TipSFA, TipIFA, ErrStat, ErrMsg )
+      IF ( ErrStat >= AbortErrLev ) RETURN
+      CALL TwrTipInertia( p, InputFileData, 'SS', TipMSS, TipSSS, TipISS, ErrStat, ErrMsg )
+      IF ( ErrStat >= AbortErrLev ) RETURN
+
+      DO I = 1,p%NTwFAModes
+         DO L = 1,p%NTwFAModes
+            MTFA(I,L) = MTFA(I,L) + REAL(TipSFA,ReKi)*( p%TwrFASF(I,p%TTopNode,0)*p%TwrFASF(L,p%TTopNode,1) &
+                                                        + p%TwrFASF(I,p%TTopNode,1)*p%TwrFASF(L,p%TTopNode,0) ) &
+                                   + REAL(TipIFA,ReKi)*p%TwrFASF(I,p%TTopNode,1)*p%TwrFASF(L,p%TTopNode,1)
+         END DO
+      END DO
+      DO I = 1,p%NTwSSModes
+         DO L = 1,p%NTwSSModes
+            MTSS(I,L) = MTSS(I,L) + REAL(TipSSS,ReKi)*( p%TwrSSSF(I,p%TTopNode,0)*p%TwrSSSF(L,p%TTopNode,1) &
+                                                        + p%TwrSSSF(I,p%TTopNode,1)*p%TwrSSSF(L,p%TTopNode,0) ) &
+                                   + REAL(TipISS,ReKi)*p%TwrSSSF(I,p%TTopNode,1)*p%TwrSSSF(L,p%TTopNode,1)
+         END DO
+      END DO
+   END IF
 
 
    ! Apply the modal stiffness tuners of the tower to KTFA() and KTSS():
@@ -6727,12 +6786,21 @@ END SUBROUTINE TwrModalShapesDir
 !> A1' Task 5, items 8b/8c/9: modal-path tower damping calibration and its
 !! consistency checks, run once per direction (Dir = 'FA' or 'SS') from
 !! Coeff after the full ED-metric mass/stiffness matrices (MFull, KEff =
-!! KTFA+KTFAGrav or KTSS+KTSSGrav) are assembled.
-!!   - item 8b (warn): max ED-metric mass cross-correlation c_ij of MFull.
+!! KTFA+KTFAGrav or KTSS+KTSSGrav) are assembled. MFull/KEff are now the
+!! ENRICHED matrices (2026-07-18 REVISED, fix-round 2 Finding B): MFull
+!! includes the tip static-moment/rotary-inertia cross terms and KEff
+!! includes the full gravity cross-stiffness, so this metric matches the
+!! FE-solve metric TwrModalShapes solved against.
+!!   - item 8b (REVISED 2026-07-18): max ED-metric mass cross-correlation
+!!     c_ij of MFull -- ErrID_Warn above 0.05, ErrID_Fatal above 0.1 (was
+!!     warn-only above 0.3 against the un-enriched metric; with the enriched
+!!     metric matching the FE-solve metric, residual c_ij should be
+!!     quadrature-level only, so a large value now indicates an assembly/
+!!     metric inconsistency, not an accepted approximation).
 !!   - item 8c (warn): frequencies of the generalized eigenproblem
 !!     (KEff, MFull) alongside the FE-solve frequencies (FreqFE, from
-!!     TwrModalShapes/item 8a) -- differences are expected (tip rotary-
-!!     inertia/static-moment terms absent from the ED metric).
+!!     TwrModalShapes/item 8a) -- with the enriched metric these should agree
+!!     to integration error (a few %); ErrID_Warn above 10% relative.
 !!   - item 9 (fatal delivered-zeta gate): the coupled-eigensystem damping
 !!     construction C = M*Phi*diag(2*zeta_r*omega_r/m_r)*Phi^T*M (Phi/omega_r
 !!     from the SAME item-8c eigensolve, m_r = phi_r^T*M*phi_r), which
@@ -6740,6 +6808,15 @@ END SUBROUTINE TwrModalShapesDir
 !!     verified here by an independent state-matrix (2Nx2N, xdot=Ax via the
 !!     (A,B) generalized pencil A=[[0,I],[-K,-C]], B=[[I,0],[0,M]])
 !!     eigenanalysis (LAPACK_DGGEV) recovering each zeta_r to 1e-6 relative.
+!!     REVISED 2026-07-18 (fix-round 2, Finding B adjudication): the state-
+!!     matrix eigen-pairs are matched to their requested mode r by
+!!     eigenvector correlation (MAC against phi_r in the displacement
+!!     partition, M-weighted), NEVER by sort order on pole modulus -- the
+!!     prior sort-order pairing let FA mode 3 "pass" with delivered
+!!     zeta=1.0 compared against the wrong (mode-2) target. A real
+!!     (overdamped/critically-damped) pole that best-correlates with a
+!!     retained mode, or any pole whose best MAC is below the pairing
+!!     threshold, is itself fatal.
 !!     Python oracle: proto/src/towerproto/damping_convention.py
 !!     `coupled_damping_matrix` + proto/tests/test_coupled_damping.py.
 SUBROUTINE TwrModalDampingAndChecks( Dir, N, MFull, KEff, DmpPct, FreqFE, C, FreqED, MaxCij, ErrStat, ErrMsg )
@@ -6757,9 +6834,11 @@ SUBROUTINE TwrModalDampingAndChecks( Dir, N, MFull, KEff, DmpPct, FreqFE, C, Fre
 
    REAL(R8Ki), ALLOCATABLE :: M8(:,:), K8(:,:), EigVect(:,:), Omega(:), C8(:,:), Mphi(:)
    REAL(R8Ki), ALLOCATABLE :: A(:,:), B(:,:), ALPHAR(:), ALPHAI(:), BETA(:), VL(:,:), VR(:,:), WORK(:)
-   REAL(R8Ki), ALLOCATABLE :: zModulus(:), zZeta(:)
-   REAL(R8Ki)  :: cij, m_r, zeta_r, coef, relerr, realL, imagL, modulus, ztmp
-   INTEGER(IntKi) :: I, J, r, ndof2, LWORK, allocStat, nz, itmp
+   LOGICAL,    ALLOCATABLE :: assigned(:)
+   REAL(R8Ki), ALLOCATABLE :: matchedZeta(:), phiMSq(:)
+   REAL(R8Ki)  :: cij, m_r, zeta_r, coef, relerr, realL, imagL, modulus
+   REAL(R8Ki)  :: aMphi, bMphi, aMa, bMb, macval, macbest, poleZeta
+   INTEGER(IntKi) :: I, J, r, ndof2, LWORK, allocStat, rbest
    INTEGER(IntKi) :: ErrStat2
    CHARACTER(ErrMsgLen) :: ErrMsg2
    CHARACTER(*), PARAMETER :: RoutineName = 'TwrModalDampingAndChecks'
@@ -6767,7 +6846,11 @@ SUBROUTINE TwrModalDampingAndChecks( Dir, N, MFull, KEff, DmpPct, FreqFE, C, Fre
    ErrStat = ErrID_None
    ErrMsg  = ''
 
-      ! --- Item 8b (warn): max ED-metric mass cross-correlation. ---
+      ! --- Item 8b (REVISED 2026-07-18): max ED-metric mass cross-correlation
+      !     of the ENRICHED MFull -- warn above 0.05, fatal above 0.1. With
+      !     the enriched metric matching the FE-solve metric, a large c_ij
+      !     now indicates an assembly/metric inconsistency, not an accepted
+      !     approximation (fix-round 2, Finding B). ---
    MaxCij = 0.0_ReKi
    DO I = 1,N-1
       DO J = I+1,N
@@ -6775,10 +6858,13 @@ SUBROUTINE TwrModalDampingAndChecks( Dir, N, MFull, KEff, DmpPct, FreqFE, C, Fre
          IF ( cij > MaxCij ) MaxCij = REAL(cij,ReKi)
       END DO
    END DO
-   IF ( MaxCij > 0.3_ReKi ) THEN
+   IF ( MaxCij > 0.1_ReKi ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: item 8b '//Dir//' max ED-metric mass cross-correlation '// &
+                        TRIM(Num2LStr(MaxCij))//' > 0.1 -- indicates assembly/metric inconsistency.', ErrStat, ErrMsg, RoutineName )
+      RETURN
+   ELSE IF ( MaxCij > 0.05_ReKi ) THEN
       CALL SetErrStat( ErrID_Warn, 'TwrModalDampingAndChecks: item 8b '//Dir//' max ED-metric mass cross-correlation '// &
-                        TRIM(Num2LStr(MaxCij))//' > 0.3; reported diagonal frequencies -- not runtime dynamics or damping -- '// &
-                        'carry the metric-mismatch approximation (Kane Appendix A).', ErrStat, ErrMsg, RoutineName )
+                        TRIM(Num2LStr(MaxCij))//' > 0.05 -- indicates assembly/metric inconsistency.', ErrStat, ErrMsg, RoutineName )
    END IF
 
       ! --- item 8c eigensolve of (KEff, MFull), reused below for item 9. ---
@@ -6825,13 +6911,16 @@ SUBROUTINE TwrModalDampingAndChecks( Dir, N, MFull, KEff, DmpPct, FreqFE, C, Fre
    C = REAL(C8,ReKi)
 
       ! --- item 9 fatal gate: independent 2Nx2N state-matrix eigenanalysis
-      !     (A,B) generalized pencil A=[[0,I],[-K,-C]], B=[[I,0],[0,M]] --
-      !     recovers each zeta_r to 1e-6 relative or this is fatal (an exact
-      !     linear-algebra identity in exact arithmetic; a miss means an
-      !     assembly bug). ---
+      !     (A,B) generalized pencil A=[[0,I],[-K,-C]], B=[[I,0],[0,M]], with
+      !     right eigenvectors (JOBVR='V') so every pole is paired to its
+      !     requested mode by eigenvector correlation (MAC against phi_r in
+      !     the displacement partition, M-weighted) -- REVISED 2026-07-18,
+      !     never by sort order on pole modulus (see subroutine header: the
+      !     prior sort-order pairing let an overdamped/defective pole "pass"
+      !     compared against the wrong target). ---
    ndof2 = 2*N
    ALLOCATE( A(ndof2,ndof2), B(ndof2,ndof2), ALPHAR(ndof2), ALPHAI(ndof2), BETA(ndof2), &
-             VL(1,1), VR(1,1), zModulus(N), zZeta(N), STAT=allocStat )
+             VL(1,1), VR(ndof2,ndof2), assigned(N), matchedZeta(N), phiMSq(N), STAT=allocStat )
    IF ( allocStat /= 0 ) THEN
       CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: could not allocate item-9 state-matrix arrays for '//Dir//'.', ErrStat, ErrMsg, RoutineName )
       RETURN
@@ -6853,57 +6942,128 @@ SUBROUTINE TwrModalDampingAndChecks( Dir, N, MFull, KEff, DmpPct, FreqFE, C, Fre
       RETURN
    END IF
 
-   CALL LAPACK_DGGEV( 'N', 'N', ndof2, A, B, ALPHAR, ALPHAI, BETA, VL, VR, WORK, LWORK, ErrStat2, ErrMsg2 )
+   CALL LAPACK_DGGEV( 'N', 'V', ndof2, A, B, ALPHAR, ALPHAI, BETA, VL, VR, WORK, LWORK, ErrStat2, ErrMsg2 )
    CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
    IF ( ErrStat >= AbortErrLev ) RETURN
 
-      ! Keep the positive-imaginary-part root of each complex-conjugate pair
-      ! (both roots give the identical zeta, so keeping both double-counts).
-   nz = 0
-   DO J = 1,ndof2
-      IF ( ABS(BETA(J)) < 1.0e-30_R8Ki ) CYCLE
+      ! Precompute each requested mode's M-norm (phi_r^T*MFull*phi_r), reused
+      ! by every MAC evaluation below.
+   DO r = 1,N
+      phiMSq(r) = DOT_PRODUCT( EigVect(:,r), MATMUL( REAL(MFull,R8Ki), EigVect(:,r) ) )
+   END DO
+   assigned    = .FALSE.
+   matchedZeta = 0.0_R8Ki
+
+      ! Walk every eigenvalue once. Complex-conjugate pairs are consumed two
+      ! columns at a time (LAPACK_DGGEV convention: ALPHAI(J)>0 pairs with
+      ! column J+1 holding the eigenvector's imaginary part); real
+      ! eigenvalues (overdamped/critically-damped roots) one at a time.
+      ! EVERY pole -- complex or real -- is MAC-matched against the
+      ! requested-mode shapes phi_r: a real pole that best-correlates with a
+      ! retained mode means that mode is overdamped/defective, which is
+      ! fatal, never silently skipped (this is the class of bug the prior
+      ! sort-order pairing missed).
+   J = 1
+   DO WHILE ( J <= ndof2 )
+      IF ( ABS(BETA(J)) < 1.0e-30_R8Ki ) THEN
+         J = J + 1
+         CYCLE
+      END IF
       realL = ALPHAR(J)/BETA(J)
       imagL = ALPHAI(J)/BETA(J)
-      IF ( imagL <= 1.0e-9_R8Ki ) CYCLE
-      modulus = SQRT( realL**2 + imagL**2 )
-      nz = nz + 1
-      IF ( nz > N ) THEN
-         CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: item 9 state-matrix eigenanalysis for '//Dir// &
-                           ' returned more than N underdamped mode pairs; assembly bug.', ErrStat, ErrMsg, RoutineName )
-         RETURN
-      END IF
-      zModulus(nz) = modulus
-      zZeta(nz)    = -realL/modulus
-   END DO
-   IF ( nz /= N ) THEN
-      CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: item 9 state-matrix eigenanalysis for '//Dir//' found '// &
-                        TRIM(Num2LStr(nz))//' underdamped mode pairs, expected '//TRIM(Num2LStr(N))//'.', ErrStat, ErrMsg, RoutineName )
-      RETURN
-   END IF
 
-      ! Sort ascending by modulus (=omega) -- physical mode order 1..N, matching EigVect/Omega's order.
-   DO I = 1,N-1
-      DO J = I+1,N
-         IF ( zModulus(J) < zModulus(I) ) THEN
-            ztmp = zModulus(I); zModulus(I) = zModulus(J); zModulus(J) = ztmp
-            ztmp = zZeta(I);    zZeta(I)    = zZeta(J);    zZeta(J)    = ztmp
+      IF ( imagL > 1.0e-9_R8Ki ) THEN
+            ! Complex-conjugate pair: displacement partition u = a + i*b,
+            ! a = VR(1:N,J) (real part), b = VR(1:N,J+1) (imaginary part).
+         modulus  = SQRT( realL**2 + imagL**2 )
+         poleZeta = -realL/modulus
+
+         macbest = -1.0_R8Ki
+         rbest   = 0
+         DO r = 1,N
+            aMphi = DOT_PRODUCT( VR(1:N,J),   MATMUL( REAL(MFull,R8Ki), EigVect(:,r) ) )
+            bMphi = DOT_PRODUCT( VR(1:N,J+1), MATMUL( REAL(MFull,R8Ki), EigVect(:,r) ) )
+            aMa   = DOT_PRODUCT( VR(1:N,J),   MATMUL( REAL(MFull,R8Ki), VR(1:N,J) ) )
+            bMb   = DOT_PRODUCT( VR(1:N,J+1), MATMUL( REAL(MFull,R8Ki), VR(1:N,J+1) ) )
+            IF ( (aMa+bMb) > 0.0_R8Ki .AND. phiMSq(r) > 0.0_R8Ki ) THEN
+               macval = ( aMphi**2 + bMphi**2 ) / ( (aMa+bMb) * phiMSq(r) )
+            ELSE
+               macval = 0.0_R8Ki
+            END IF
+            IF ( macval > macbest ) THEN
+               macbest = macval
+               rbest   = r
+            END IF
+         END DO
+
+         IF ( macbest < 0.9_R8Ki ) THEN
+            CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: item 9 '//Dir//' state-matrix pole (zeta='// &
+                              TRIM(Num2LStr(REAL(poleZeta,ReKi)))//') could not be confidently paired to any requested '// &
+                              'mode by eigenvector correlation (best MAC='//TRIM(Num2LStr(REAL(macbest,ReKi)))// &
+                              ' < 0.9); assembly/metric inconsistency.', ErrStat, ErrMsg, RoutineName )
+            RETURN
          END IF
-      END DO
+         IF ( assigned(rbest) ) THEN
+            CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: item 9 '//Dir//' mode '//TRIM(Num2LStr(rbest))// &
+                              ' matched by more than one state-matrix pole (MAC-based pairing is ambiguous); '// &
+                              'assembly/metric inconsistency.', ErrStat, ErrMsg, RoutineName )
+            RETURN
+         END IF
+         assigned(rbest)    = .TRUE.
+         matchedZeta(rbest) = poleZeta
+
+         J = J + 2
+      ELSE IF ( imagL < -1.0e-9_R8Ki ) THEN
+            ! Negative-imaginary half of a pair already consumed above.
+         J = J + 1
+      ELSE
+            ! Real pole (overdamped/critically-damped root): MAC-check it
+            ! against the requested modes too -- if it best-matches an
+            ! unassigned retained mode, that mode is overdamped/defective.
+         macbest = -1.0_R8Ki
+         rbest   = 0
+         DO r = 1,N
+            aMphi = DOT_PRODUCT( VR(1:N,J), MATMUL( REAL(MFull,R8Ki), EigVect(:,r) ) )
+            aMa   = DOT_PRODUCT( VR(1:N,J), MATMUL( REAL(MFull,R8Ki), VR(1:N,J) ) )
+            IF ( aMa > 0.0_R8Ki .AND. phiMSq(r) > 0.0_R8Ki ) THEN
+               macval = ( aMphi**2 ) / ( aMa * phiMSq(r) )
+            ELSE
+               macval = 0.0_R8Ki
+            END IF
+            IF ( macval > macbest ) THEN
+               macbest = macval
+               rbest   = r
+            END IF
+         END DO
+         IF ( macbest >= 0.5_R8Ki .AND. .NOT. assigned(rbest) ) THEN
+            CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: item 9 '//Dir//' mode '//TRIM(Num2LStr(rbest))// &
+                              ' is overdamped/defective (real state-matrix pole, MAC='//TRIM(Num2LStr(REAL(macbest,ReKi)))// &
+                              ' against the requested mode shape) instead of a valid underdamped pair.', ErrStat, ErrMsg, RoutineName )
+            RETURN
+         END IF
+         J = J + 1
+      END IF
    END DO
 
    DO r = 1,N
+      IF ( .NOT. assigned(r) ) THEN
+         CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: item 9 '//Dir//' mode '//TRIM(Num2LStr(r))// &
+                           ' has no state-matrix pole confidently paired to it (missing/defective underdamped pair).', &
+                           ErrStat, ErrMsg, RoutineName )
+         RETURN
+      END IF
       zeta_r = 0.01_R8Ki * REAL(DmpPct(r),R8Ki)
-      relerr = ABS( zZeta(r) - zeta_r ) / zeta_r
+      relerr = ABS( matchedZeta(r) - zeta_r ) / zeta_r
       IF ( relerr > 1.0e-6_R8Ki ) THEN
          CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: item 9 FATAL delivered-zeta gate failed for '//Dir// &
                            ' mode '//TRIM(Num2LStr(r))//': requested zeta='//TRIM(Num2LStr(REAL(zeta_r,ReKi)))// &
-                           ', delivered zeta='//TRIM(Num2LStr(REAL(zZeta(r),ReKi)))//', rel err='// &
+                           ', delivered zeta='//TRIM(Num2LStr(REAL(matchedZeta(r),ReKi)))//', rel err='// &
                            TRIM(Num2LStr(REAL(relerr,ReKi)))//' > 1e-6.', ErrStat, ErrMsg, RoutineName )
          RETURN
       END IF
    END DO
 
-   DEALLOCATE( M8, K8, EigVect, Omega, C8, Mphi, A, B, ALPHAR, ALPHAI, BETA, VL, VR, WORK, zModulus, zZeta )
+   DEALLOCATE( M8, K8, EigVect, Omega, C8, Mphi, A, B, ALPHAR, ALPHAI, BETA, VL, VR, WORK, assigned, matchedZeta, phiMSq )
 
 END SUBROUTINE TwrModalDampingAndChecks
 !----------------------------------------------------------------------------------------------------------------------------------
