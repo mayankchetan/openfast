@@ -6145,13 +6145,24 @@ FUNCTION TwrModeOrd( i ) RESULT( s )
 END FUNCTION TwrModeOrd
 !----------------------------------------------------------------------------------------------------------------------------------
 !> item 6: generalized linearization perturbation-size schedule for tower
-!! FA/SS mode DOFs, replacing the legacy PARAMETER(2) tables. Reproduces the
-!! legacy pair (0.020, 0.002) exactly at modes 1,2: 0.2*0.1**1=0.020,
-!! 0.2*0.1**2=0.002 -- keeping legacy .lin output bit-exact.
+!! FA/SS mode DOFs, replacing the legacy PARAMETER(2) tables. Modes 1/2 MUST
+!! return the exact legacy literal bit patterns (0.020_R8Ki, 0.002_R8Ki) for
+!! bit-exactness -- the runtime expression 0.2_R8Ki*0.1_R8Ki**mode is 1 ULP
+!! off both literals (confirmed by gate-bisect-report.md: this was the sole
+!! cause of the legacy-gate regression at HEAD d2e5cddab) and this Perturb
+!! value feeds the glue-code mesh-mapping Jacobian used during ordinary
+!! nonlinear time-marching, not just linearization, so the 1-ULP error was
+!! visible in .out channel data whenever a tower FA/SS DOF was enabled. The
+!! computed default is kept only to extend the pattern for N>2 (unreachable
+!! by the legacy 2+2 gate).
 PURE FUNCTION TwrModePerturbFact( mode ) RESULT( f )
    INTEGER(IntKi), INTENT(IN) :: mode
    REAL(R8Ki)                 :: f
-   f = 0.2_R8Ki * 0.1_R8Ki**mode
+   SELECT CASE (mode)
+   CASE (1);      f = 0.020_R8Ki
+   CASE (2);      f = 0.002_R8Ki
+   CASE DEFAULT;  f = 0.2_R8Ki * 0.1_R8Ki**mode
+   END SELECT
 END FUNCTION TwrModePerturbFact
 !----------------------------------------------------------------------------------------------------------------------------------
 SUBROUTINE SetTowerDOFMap( p, ErrStat, ErrMsg )
