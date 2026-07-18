@@ -567,6 +567,13 @@ IMPLICIT NONE
     INTEGER(IntKi)  :: NDOF = 0_IntKi      !< Number of total degrees of freedom (DOFs) [-]
     INTEGER(IntKi)  :: NTwFAModes = 0_IntKi      !< Number of tower fore-aft bending modes [-]
     INTEGER(IntKi)  :: NTwSSModes = 0_IntKi      !< Number of tower side-to-side bending modes [-]
+    INTEGER(IntKi)  :: TwrShapeMod = 0_IntKi      !< Tower-shape model switch, copied from InputFileData for runtime/summary use {0: legacy 2-mode polynomial, 1: modal N-mode eigensolve} [-]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrFAFreqFE      !< Modal path: FE-solve fore-aft tower natural frequencies (Task 6 summary table) [Hz]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrSSFreqFE      !< Modal path: FE-solve side-to-side tower natural frequencies (Task 6 summary table) [Hz]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrFAFreqED      !< Modal path: downstream ED-metric (full MTFA, KTFA+KTFAGrav) tower natural frequencies, item 8c (Task 6 summary table) [Hz]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrSSFreqED      !< Modal path: downstream ED-metric (full MTSS, KTSS+KTSSGrav) tower natural frequencies, item 8c (Task 6 summary table) [Hz]
+    REAL(ReKi)  :: TwrFAMaxCij = 0.0_ReKi      !< Modal path: max ED-metric mass cross-correlation |MTFA(i,j)|/sqrt(MTFA(i,i)*MTFA(j,j)) over i/=j, item 8b (Task 6 summary table) [-]
+    REAL(ReKi)  :: TwrSSMaxCij = 0.0_ReKi      !< Modal path: max ED-metric mass cross-correlation |MTSS(i,j)|/sqrt(MTSS(i,i)*MTSS(j,j)) over i/=j, item 8b (Task 6 summary table) [-]
     INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: DOF_TFA      !< DOF indices of tower FA modes [-]
     INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: DOF_TSS      !< DOF indices of tower SS modes [-]
     INTEGER(IntKi)  :: DOF_Yaw = 0_IntKi      !< DOF index for nacelle yaw [-]
@@ -5020,6 +5027,57 @@ subroutine ED_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
    DstParamData%NDOF = SrcParamData%NDOF
    DstParamData%NTwFAModes = SrcParamData%NTwFAModes
    DstParamData%NTwSSModes = SrcParamData%NTwSSModes
+   DstParamData%TwrShapeMod = SrcParamData%TwrShapeMod
+   if (allocated(SrcParamData%TwrFAFreqFE)) then
+      LB(1:1) = lbound(SrcParamData%TwrFAFreqFE)
+      UB(1:1) = ubound(SrcParamData%TwrFAFreqFE)
+      if (.not. allocated(DstParamData%TwrFAFreqFE)) then
+         allocate(DstParamData%TwrFAFreqFE(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%TwrFAFreqFE.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%TwrFAFreqFE = SrcParamData%TwrFAFreqFE
+   end if
+   if (allocated(SrcParamData%TwrSSFreqFE)) then
+      LB(1:1) = lbound(SrcParamData%TwrSSFreqFE)
+      UB(1:1) = ubound(SrcParamData%TwrSSFreqFE)
+      if (.not. allocated(DstParamData%TwrSSFreqFE)) then
+         allocate(DstParamData%TwrSSFreqFE(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%TwrSSFreqFE.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%TwrSSFreqFE = SrcParamData%TwrSSFreqFE
+   end if
+   if (allocated(SrcParamData%TwrFAFreqED)) then
+      LB(1:1) = lbound(SrcParamData%TwrFAFreqED)
+      UB(1:1) = ubound(SrcParamData%TwrFAFreqED)
+      if (.not. allocated(DstParamData%TwrFAFreqED)) then
+         allocate(DstParamData%TwrFAFreqED(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%TwrFAFreqED.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%TwrFAFreqED = SrcParamData%TwrFAFreqED
+   end if
+   if (allocated(SrcParamData%TwrSSFreqED)) then
+      LB(1:1) = lbound(SrcParamData%TwrSSFreqED)
+      UB(1:1) = ubound(SrcParamData%TwrSSFreqED)
+      if (.not. allocated(DstParamData%TwrSSFreqED)) then
+         allocate(DstParamData%TwrSSFreqED(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%TwrSSFreqED.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%TwrSSFreqED = SrcParamData%TwrSSFreqED
+   end if
+   DstParamData%TwrFAMaxCij = SrcParamData%TwrFAMaxCij
+   DstParamData%TwrSSMaxCij = SrcParamData%TwrSSMaxCij
    if (allocated(SrcParamData%DOF_TFA)) then
       LB(1:1) = lbound(SrcParamData%DOF_TFA)
       UB(1:1) = ubound(SrcParamData%DOF_TFA)
@@ -6087,6 +6145,18 @@ subroutine ED_DestroyParam(ParamData, ErrStat, ErrMsg)
    character(*), parameter        :: RoutineName = 'ED_DestroyParam'
    ErrStat = ErrID_None
    ErrMsg  = ''
+   if (allocated(ParamData%TwrFAFreqFE)) then
+      deallocate(ParamData%TwrFAFreqFE)
+   end if
+   if (allocated(ParamData%TwrSSFreqFE)) then
+      deallocate(ParamData%TwrSSFreqFE)
+   end if
+   if (allocated(ParamData%TwrFAFreqED)) then
+      deallocate(ParamData%TwrFAFreqED)
+   end if
+   if (allocated(ParamData%TwrSSFreqED)) then
+      deallocate(ParamData%TwrSSFreqED)
+   end if
    if (allocated(ParamData%DOF_TFA)) then
       deallocate(ParamData%DOF_TFA)
    end if
@@ -6333,6 +6403,13 @@ subroutine ED_PackParam(RF, Indata)
    call RegPack(RF, InData%NDOF)
    call RegPack(RF, InData%NTwFAModes)
    call RegPack(RF, InData%NTwSSModes)
+   call RegPack(RF, InData%TwrShapeMod)
+   call RegPackAlloc(RF, InData%TwrFAFreqFE)
+   call RegPackAlloc(RF, InData%TwrSSFreqFE)
+   call RegPackAlloc(RF, InData%TwrFAFreqED)
+   call RegPackAlloc(RF, InData%TwrSSFreqED)
+   call RegPack(RF, InData%TwrFAMaxCij)
+   call RegPack(RF, InData%TwrSSMaxCij)
    call RegPackAlloc(RF, InData%DOF_TFA)
    call RegPackAlloc(RF, InData%DOF_TSS)
    call RegPack(RF, InData%DOF_Yaw)
@@ -6620,6 +6697,13 @@ subroutine ED_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%NDOF); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%NTwFAModes); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%NTwSSModes); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TwrShapeMod); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwrFAFreqFE); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwrSSFreqFE); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwrFAFreqED); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwrSSFreqED); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TwrFAMaxCij); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TwrSSMaxCij); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%DOF_TFA); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%DOF_TSS); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%DOF_Yaw); if (RegCheckErr(RF, RoutineName)) return

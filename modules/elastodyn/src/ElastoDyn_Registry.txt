@@ -560,6 +560,13 @@ typedef	^	ParameterType	IntKi	TipNode	-	-	-	"Index of the additional node locate
 typedef	^	ParameterType	IntKi	NDOF	-	-	-	"Number of total degrees of freedom (DOFs)"	-
 typedef	^	ParameterType	IntKi	NTwFAModes	-	-	-	"Number of tower fore-aft bending modes"	-
 typedef	^	ParameterType	IntKi	NTwSSModes	-	-	-	"Number of tower side-to-side bending modes"	-
+typedef	^	ParameterType	IntKi	TwrShapeMod	-	-	-	"Tower-shape model switch, copied from InputFileData for runtime/summary use {0: legacy 2-mode polynomial, 1: modal N-mode eigensolve}"	-
+typedef	^	ParameterType	ReKi	TwrFAFreqFE	{:}	-	-	"Modal path: FE-solve fore-aft tower natural frequencies (Task 6 summary table)"	Hz
+typedef	^	ParameterType	ReKi	TwrSSFreqFE	{:}	-	-	"Modal path: FE-solve side-to-side tower natural frequencies (Task 6 summary table)"	Hz
+typedef	^	ParameterType	ReKi	TwrFAFreqED	{:}	-	-	"Modal path: downstream ED-metric (full MTFA, KTFA+KTFAGrav) tower natural frequencies, item 8c (Task 6 summary table)"	Hz
+typedef	^	ParameterType	ReKi	TwrSSFreqED	{:}	-	-	"Modal path: downstream ED-metric (full MTSS, KTSS+KTSSGrav) tower natural frequencies, item 8c (Task 6 summary table)"	Hz
+typedef	^	ParameterType	ReKi	TwrFAMaxCij	-	-	-	"Modal path: max ED-metric mass cross-correlation |MTFA(i,j)|/sqrt(MTFA(i,i)*MTFA(j,j)) over i/=j, item 8b (Task 6 summary table)"	-
+typedef	^	ParameterType	ReKi	TwrSSMaxCij	-	-	-	"Modal path: max ED-metric mass cross-correlation |MTSS(i,j)|/sqrt(MTSS(i,i)*MTSS(j,j)) over i/=j, item 8b (Task 6 summary table)"	-
 typedef	^	ParameterType	IntKi	DOF_TFA	{:}	-	-	"DOF indices of tower FA modes"	-
 typedef	^	ParameterType	IntKi	DOF_TSS	{:}	-	-	"DOF indices of tower SS modes"	-
 typedef	^	ParameterType	IntKi	DOF_Yaw	-	-	-	"DOF index for nacelle yaw"	-

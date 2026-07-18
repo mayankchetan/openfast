@@ -2238,10 +2238,17 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
    ErrStat = ErrID_None
    ErrMsg  = ''
 
-   p%NTwFAModes = 2      ! A1: legacy input path is fixed at 2+2 modes
-   p%NTwSSModes = 2
+   p%TwrShapeMod = InputFileData%TwrShapeMod
 
-   IF ( p%NTwFAModes /= 2 .OR. p%NTwSSModes /= 2 ) THEN
+   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN   ! A1': modal N-mode eigensolve tower input path
+      p%NTwFAModes = InputFileData%TwFAModes
+      p%NTwSSModes = InputFileData%TwSSModes
+   ELSE                                                ! legacy 2-mode polynomial tower input path
+      p%NTwFAModes = 2
+      p%NTwSSModes = 2
+   END IF
+
+   IF ( InputFileData%TwrShapeMod /= 1_IntKi .AND. ( p%NTwFAModes /= 2 .OR. p%NTwSSModes /= 2 ) ) THEN
       ErrStat = ErrID_Fatal
       ErrMsg  = 'Init_DOFparameters: ElastoDyn tower is fixed at 2 FA + 2 SS modes in this build;'// &
                 ' other mode counts require the internal-eigensolve input path (not yet available).'
@@ -6475,6 +6482,155 @@ SUBROUTINE TwrTipInertia( p, InputFileData, Dir, TipM, TipS, TipI, ErrStat, ErrM
    END BLOCK
 
 END SUBROUTINE TwrTipInertia
+!----------------------------------------------------------------------------------------------------------------------------------
+!> A1' Task 5, item 3/8a: solves the constrained-cantilever FE eigenproblem
+!! (TwrAssembleKM/TwrTipInertia, Task 3-4) for the fore-aft and side-to-side
+!! tower directions, normalizes each retained mode by its tower-top
+!! translation, and tabulates p%TwrFASF/p%TwrSSSF (value, slope, curvature at
+!! each ED node -- Hermite interpolation of the FE cubic shape functions,
+!! element-center for interior nodes, last-element ξ=1 curvature at the
+!! tower-top row) -- the modal-path replacement for the legacy TwFAMSh/
+!! TwSSMSh polynomial repack + SHP() calls. Also runs the item-8a fatal
+!! FE-metric orthogonality assertion and records the FE-solve frequencies
+!! (p%TwrFAFreqFE/p%TwrSSFreqFE) for the Task 6 summary table.
+!! PRECONDITION: p%BldMass(:) already computed (TwrTipInertia's own
+!! precondition) -- call from Coeff after the blade K loop.
+SUBROUTINE TwrModalShapes( p, InputFileData, ErrStat, ErrMsg )
+   TYPE(ED_ParameterType), INTENT(INOUT) :: p              !< Parameters (fills TwrFASF, TwrSSSF, TwrFAFreqFE, TwrSSFreqFE)
+   TYPE(ED_InputFile),     INTENT(IN)    :: InputFileData  !< Data stored in the module's input file
+   INTEGER(IntKi),         INTENT(OUT)   :: ErrStat        !< Error status of the operation
+   CHARACTER(*),           INTENT(OUT)   :: ErrMsg         !< Error message if ErrStat /= ErrID_None
+
+   INTEGER(IntKi)         :: ErrStat2
+   CHARACTER(ErrMsgLen)   :: ErrMsg2
+   CHARACTER(*), PARAMETER :: RoutineName = 'TwrModalShapes'
+
+   ErrStat = ErrID_None
+   ErrMsg  = ''
+
+   CALL AllocAry( p%TwrFAFreqFE, p%NTwFAModes, 'p%TwrFAFreqFE', ErrStat2, ErrMsg2 ); CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
+   CALL AllocAry( p%TwrSSFreqFE, p%NTwSSModes, 'p%TwrSSFreqFE', ErrStat2, ErrMsg2 ); CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
+   IF ( ErrStat >= AbortErrLev ) RETURN
+
+   CALL TwrModalShapesDir( p, InputFileData, 'FA', p%NTwFAModes, REAL(p%StiffTFA,R8Ki), p%TwrFASF, p%TwrFAFreqFE, ErrStat2, ErrMsg2 )
+   CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
+   IF ( ErrStat >= AbortErrLev ) RETURN
+
+   CALL TwrModalShapesDir( p, InputFileData, 'SS', p%NTwSSModes, REAL(p%StiffTSS,R8Ki), p%TwrSSSF, p%TwrSSFreqFE, ErrStat2, ErrMsg2 )
+   CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
+   IF ( ErrStat >= AbortErrLev ) RETURN
+
+END SUBROUTINE TwrModalShapes
+!----------------------------------------------------------------------------------------------------------------------------------
+!> Single-direction worker for TwrModalShapes (Dir = 'FA' or 'SS'). See that
+!! routine's header for the overall algorithm.
+SUBROUTINE TwrModalShapesDir( p, InputFileData, Dir, N, StiffDir, SF, FreqFE, ErrStat, ErrMsg )
+   TYPE(ED_ParameterType), INTENT(IN)    :: p              !< Parameters (uses TwrNodes, DHNodes, TTopNode)
+   TYPE(ED_InputFile),     INTENT(IN)    :: InputFileData  !< Data stored in the module's input file
+   CHARACTER(*),           INTENT(IN)    :: Dir            !< 'FA' or 'SS'
+   INTEGER(IntKi),         INTENT(IN)    :: N              !< Number of requested/retained modes for this direction
+   REAL(R8Ki),             INTENT(IN)    :: StiffDir(:)    !< Per-node EI for this direction, size TwrNodes
+   REAL(ReKi),             INTENT(INOUT) :: SF(:,0:,0:)    !< p%TwrFASF or p%TwrSSSF, shape (N, 0:TTopNode, 0:2) -- filled here for J=1..TTopNode
+   REAL(ReKi),             INTENT(INOUT) :: FreqFE(:)      !< p%TwrFAFreqFE or p%TwrSSFreqFE, size N [Hz]
+   INTEGER(IntKi),         INTENT(OUT)   :: ErrStat        !< Error status of the operation
+   CHARACTER(*),           INTENT(OUT)   :: ErrMsg         !< Error message if ErrStat /= ErrID_None
+
+   REAL(R8Ki), ALLOCATABLE :: K(:,:), M(:,:), Mfe(:,:), EigVect(:,:), Omega(:)
+   REAL(R8Ki)               :: TipM, TipS, TipI
+   REAL(R8Ki)               :: cij, num, deni, denj
+   REAL(R8Ki)               :: w1, th1, w2, th2, h, topval
+   INTEGER(IntKi)            :: nfe, mode, I, J, allocStat
+   CHARACTER(*), PARAMETER   :: RoutineName = 'TwrModalShapesDir'
+   INTEGER(IntKi)             :: ErrStat2
+   CHARACTER(ErrMsgLen)       :: ErrMsg2
+
+   ErrStat = ErrID_None
+   ErrMsg  = ''
+   nfe = 2*p%TwrNodes
+
+   CALL TwrTipInertia( p, InputFileData, Dir, TipM, TipS, TipI, ErrStat2, ErrMsg2 )
+   CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
+   IF ( ErrStat >= AbortErrLev ) RETURN
+
+   ALLOCATE( K(nfe,nfe), M(nfe,nfe), Mfe(nfe,nfe), EigVect(nfe,nfe), Omega(nfe), STAT=allocStat )
+   IF ( allocStat /= 0 ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwrModalShapesDir: could not allocate FE eigenproblem arrays for direction '//Dir//'.', ErrStat, ErrMsg, RoutineName )
+      RETURN
+   END IF
+
+   CALL TwrAssembleKM( p, StiffDir, TipM, TipS, TipI, K, M, ErrStat2, ErrMsg2 )
+   CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
+   IF ( ErrStat >= AbortErrLev ) RETURN
+
+      ! Fresh copy of the assembled FE mass matrix BEFORE EigenSolve destroys
+      ! its (K,M) inputs (BeamDyn precedent) -- item 8a's orthogonality metric.
+   Mfe = M
+
+   CALL EigenSolve( K, M, nfe, .TRUE., EigVect, Omega, ErrStat2, ErrMsg2 )
+   CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
+   IF ( ErrStat >= AbortErrLev ) RETURN
+
+      ! --- Item 8a (fatal): FE-metric orthogonality of the raw eigenvectors,
+      !     using the pre-EigenSolve copy Mfe -- same metric as the solve, so
+      !     any violation above solver precision is an assembly/solver/copy bug.
+   DO I = 1,N-1
+      DO J = I+1,N
+         num  = DOT_PRODUCT( EigVect(:,I), MATMUL( Mfe, EigVect(:,J) ) )
+         deni = DOT_PRODUCT( EigVect(:,I), MATMUL( Mfe, EigVect(:,I) ) )
+         denj = DOT_PRODUCT( EigVect(:,J), MATMUL( Mfe, EigVect(:,J) ) )
+         cij  = ABS(num) / SQRT(deni*denj)
+         IF ( cij > 1.0e-8_R8Ki ) THEN
+            CALL SetErrStat( ErrID_Fatal, 'TwrModalShapesDir: item 8a FE-metric orthogonality assertion failed for '// &
+                              Dir//' modes '//TRIM(Num2LStr(I))//'/'//TRIM(Num2LStr(J))//': |c_ij|='// &
+                              TRIM(Num2LStr(cij))//' > 1e-8.', ErrStat, ErrMsg, RoutineName )
+            RETURN
+         END IF
+      END DO
+   END DO
+
+      ! --- Normalize each retained mode by its tower-top translation
+      !     (global DOF nfe-1 = w at node TwrNodes = tower top), sign so
+      !     phi(top)=+1, then tabulate via Hermite interpolation. ---
+   DO mode = 1,N
+      topval = EigVect(nfe-1,mode)
+      EigVect(:,mode) = EigVect(:,mode) / topval
+
+      FreqFE(mode) = REAL( Omega(mode) / (2.0_R8Ki*PI_D), ReKi )   ! rad/s -> Hz
+
+         ! Interior/element-center rows: element J spans boundary nodes
+         ! (J-1, J); bottom node J-1 is the fixed base (zero DOFs) for J=1.
+      DO J = 1,p%TwrNodes
+         IF ( J == 1 ) THEN
+            w1 = 0.0_R8Ki;  th1 = 0.0_R8Ki
+         ELSE
+            w1 = EigVect(2*(J-1)-1,mode);  th1 = EigVect(2*(J-1),mode)
+         END IF
+         w2 = EigVect(2*J-1,mode);  th2 = EigVect(2*J,mode)
+         h  = REAL( p%DHNodes(J), R8Ki )
+
+         SF(mode,J,0) = REAL( 0.5_R8Ki*w1 + 0.125_R8Ki*h*th1 + 0.5_R8Ki*w2 - 0.125_R8Ki*h*th2, ReKi )
+         SF(mode,J,1) = REAL( (1.5_R8Ki/h)*(w2-w1) - 0.25_R8Ki*(th1+th2), ReKi )
+         SF(mode,J,2) = REAL( (th2-th1)/h, ReKi )
+      END DO
+
+         ! Tower-top row (p%TTopNode): phi=1 (exact, by normalization),
+         ! phi'=theta_top, phi'' from the last element's curvature at xi=1.
+      IF ( p%TwrNodes == 1 ) THEN
+         w1 = 0.0_R8Ki;  th1 = 0.0_R8Ki
+      ELSE
+         w1 = EigVect(2*(p%TwrNodes-1)-1,mode);  th1 = EigVect(2*(p%TwrNodes-1),mode)
+      END IF
+      w2 = EigVect(2*p%TwrNodes-1,mode);  th2 = EigVect(2*p%TwrNodes,mode)
+      h  = REAL( p%DHNodes(p%TwrNodes), R8Ki )
+
+      SF(mode,p%TTopNode,0) = 1.0_ReKi
+      SF(mode,p%TTopNode,1) = REAL( th2, ReKi )
+      SF(mode,p%TTopNode,2) = REAL( (6.0_R8Ki/h**2)*(w1-w2) + (2.0_R8Ki*th1+4.0_R8Ki*th2)/h, ReKi )
+   END DO
+
+   DEALLOCATE( K, M, Mfe, EigVect, Omega )
+
+END SUBROUTINE TwrModalShapesDir
 !----------------------------------------------------------------------------------------------------------------------------------
 !> This routine is used to define the internal coordinate systems for this particular time step.
 !! It also sets the TeeterAng and TeetAngVel for this time step.
