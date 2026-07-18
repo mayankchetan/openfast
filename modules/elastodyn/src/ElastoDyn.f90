@@ -6347,22 +6347,22 @@ END SUBROUTINE TwrAssembleKM
 !!   - Yaw-bearing point mass sits at the origin (z=0) -- InputFileData%YawBrMass
 !!     is not given its own CM offset anywhere in ED's main-file geometry.
 !!   - Nacelle CM offset (NacCMxn, NacCMyn, NacCMzn) from the tower top is the
-!!     literal InputFileData field triple (ElastoDyn.f90:3584-3586,
+!!     literal InputFileData field triple (ElastoDyn.f90, SetPrimaryParameters:
 !!     `p%NacCMxn = InputFileData%NacCMxn` etc. -- same numeric definition).
 !!   - Hub/rotor CM (x_hub, z_hub) relative to the tower top:
 !!       z_hub = Twr2Shft + OverHang*SShftTilt, cited to
-!!         ElastoDyn.f90:3549 `p%HubHt = p%TowerHt + InputFileData%Twr2Shft
-!!         + p%OverHang*p%SShftTilt` (subtract the TowerHt term to reference
-!!         the tower top instead of the ground).
+!!         ElastoDyn.f90, SetPrimaryParameters: `p%HubHt = p%TowerHt +
+!!         InputFileData%Twr2Shft + p%OverHang*p%SShftTilt` (subtract the
+!!         TowerHt term to reference the tower top instead of the ground).
 !!       x_hub = OverHang*CShftTilt, cited to the OverHang*c1 decomposition:
-!!         ElastoDyn.f90:6484 `CoordSys%c1 = CShftSkew*CShftTilt*rf1 +
+!!         ElastoDyn.f90, SetCoordSy: `CoordSys%c1 = CShftSkew*CShftTilt*rf1 +
 !!         SShftTilt*rf2 - SShftSkew*CShftTilt*rf3` (rf1 = downwind, rf2 =
 !!         vertical tower-top axes; ShftSkew = 0 for this deck so
 !!         CShftSkew=1, SShftSkew=0, leaving c1 = CShftTilt*rf1 + SShftTilt*rf2)
-!!         and ElastoDyn.f90:7020 `RtHSdat%rVP = ... + p%OverHang*CoordSys%c1`
-!!         (OverHang is added along c1, i.e. OverHang*CShftTilt downwind and
-!!         OverHang*SShftTilt vertical -- the vertical part is already folded
-!!         into the HubHt formula above).
+!!         and ElastoDyn.f90, CalculatePositions: `RtHSdat%rVP = ... +
+!!         p%OverHang*CoordSys%c1` (OverHang is added along c1, i.e.
+!!         OverHang*CShftTilt downwind and OverHang*SShftTilt vertical -- the
+!!         vertical part is already folded into the HubHt formula above).
 !!
 !! Documented approximations (Task-4 brief, verbatim):
 !!   - intrinsic nacelle pitch/roll inertia is not an ED input -> omitted.
@@ -6423,15 +6423,21 @@ SUBROUTINE TwrTipInertia( p, InputFileData, Dir, TipM, TipS, TipI, ErrStat, ErrM
       ! --- Rotor "thin-disk" rotary inertia about the shaft: NumBl * integral
       !     of BMassDen(r)*r^2 dr, r measured from the rotor axis (i.e.
       !     including the HubRad offset). p%RNodes(J) is ALREADY relative to
-      !     the hub (ElastoDyn.f90:2652 `p%RNodes = BladeMeshData(K)%RNodes -
-      !     p%HubRad ... Convert RNodes to be relative to the hub`), so the
-      !     shaft-relative radius is p%HubRad + p%RNodes(J). Uses ED's own
-      !     per-element mass p%BElmntMass(J,K) = p%MassB(K,J)*p%DRNodes(J)
-      !     (ElastoDyn.f90:4854), i.e. the SAME rectangle-rule integration ED
-      !     uses for BldMass/SecondMom (Coeff, ElastoDyn.f90:4859-4861) --
-      !     not the trapezoid rule the Python oracle uses; see the Task-4
-      !     report for the resulting (expected, documented) discretization
-      !     mismatch on I_rotor_axial/TipI. ---
+      !     the hub (ElastoDyn.f90, SetBladeParameters: `p%RNodes =
+      !     BladeMeshData(K)%RNodes - p%HubRad ... Convert RNodes to be
+      !     relative to the hub`), so the shaft-relative radius is
+      !     p%HubRad + p%RNodes(J). Uses ED's own per-element mass
+      !     p%BElmntMass(J,K) = p%MassB(K,J)*p%DRNodes(J) (ElastoDyn.f90,
+      !     Coeff), i.e. the SAME rectangle-rule integration ED uses for
+      !     BldMass/SecondMom (ElastoDyn.f90, Coeff: `p%BldMass(K) =
+      !     p%BldMass(K) + p%BElmntMass(J,K)` / `p%SecondMom(K) =
+      !     p%SecondMom(K) + p%BElmntMass(J,K)*p%RNodes(J)*p%RNodes(J)`).
+      !     The Python oracle (proto/src/towerproto/ebref.py
+      !     `blade_mass_and_rotor_inertia`) now mirrors this SAME rectangle
+      !     rule exactly (oracle-alignment fix, post-Task-4) rather than the
+      !     trapezoid rule it originally used over the raw 49-station table;
+      !     agreement is ~1e-16 relative -- see the task-4 report,
+      !     "Oracle alignment" section. ---
    i_rotor_axial = 0.0_R8Ki
    DO K = 1,p%NumBl
       DO J = 1,p%BldNodes
