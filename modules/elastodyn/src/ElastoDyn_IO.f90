@@ -1589,20 +1589,10 @@ SUBROUTINE ED_ValidateInput( InputFileData, BD4Blades, Linearize, MHK, ErrStat, 
       ! validate the Output parameters:
   ! CALL ChckOutLst( InputFileData%OutList, p, ErrStat, ErrMsg )
 
-      ! TEMPORARY (A1' Task 2 -> replaced in Task 5): TwrShapeMod=modal parses and
-      ! validates cleanly by this point, but the internal FA/SS eigensolve that
-      ! computes the modal tower shapes (Tasks 3-5) does not exist yet, and Task 2
-      ! is not permitted to touch ElastoDyn.f90 (where that hand-off would live).
-      ! Stop here with a clear, deliberate fatal -- AFTER a clean parse+validate --
-      ! so this task proves the input format works without silently proceeding into
-      ! a physics path that isn't wired up.
-   IF ( InputFileData%TwrShapeMod == 1_IntKi .AND. ErrStat < AbortErrLev ) THEN
-      CALL SetErrStat( ErrID_Fatal, 'TwrShapeMod=modal parsed OK (NTwInpSt='//TRIM(Num2LStr(InputFileData%NTwInpSt))// &
-                        ', TwFAModes='//TRIM(Num2LStr(InputFileData%TwFAModes))// &
-                        ', TwSSModes='//TRIM(Num2LStr(InputFileData%TwSSModes))// &
-                        ', TwTorModes='//TRIM(Num2LStr(InputFileData%TwTorModes))// &
-                        ') but the modal path is not yet implemented', ErrStat, ErrMsg, RoutineName )
-   END IF
+      ! A1' Task 5: the internal FA/SS eigensolve that computes the modal
+      ! tower shapes (TwrModalShapes, ElastoDyn.f90, called from Coeff) is now
+      ! wired up -- the Task 2 temporary fatal stand-in that stopped here is
+      ! removed; the modal path proceeds into ED_Init's normal parameter setup.
 
 END SUBROUTINE ED_ValidateInput
 !----------------------------------------------------------------------------------------------------------------------------------

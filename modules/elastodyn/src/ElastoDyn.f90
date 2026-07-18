@@ -2230,8 +2230,8 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
       ! Local variables
    INTEGER(IntKi)                             :: I              ! Loop counter (for tower modes)
    INTEGER(IntKi)                             :: K              ! Loop counter (for blades)
-   LOGICAL                                    :: TwFADOF(2)     ! Local repack of TwFADOF1/TwFADOF2 for looping
-   LOGICAL                                    :: TwSSDOF(2)     ! Local repack of TwSSDOF1/TwSSDOF2 for looping
+   LOGICAL, ALLOCATABLE                       :: TwFADOF(:)     ! Local repack of TwFADOF1/TwFADOF2 (legacy) or all-enabled (modal), size p%NTwFAModes
+   LOGICAL, ALLOCATABLE                       :: TwSSDOF(:)     ! Local repack of TwSSDOF1/TwSSDOF2 (legacy) or all-enabled (modal), size p%NTwSSModes
 
       ! Initialize variables
 
@@ -2313,8 +2313,20 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
    p%DOF_Desc(p%DOF_TFrl) = 'Tail-furl DOF (internal DOF index = DOF_TFrl), rad'
    p%DOF_Flag(p%DOF_Yaw ) = InputFileData%YawDOF
    p%DOF_Desc(p%DOF_Yaw ) = 'Nacelle yaw DOF (internal DOF index = DOF_Yaw), rad'
-   TwFADOF = (/ InputFileData%TwFADOF1, InputFileData%TwFADOF2 /)   ! local LOGICAL(2)
-   TwSSDOF = (/ InputFileData%TwSSDOF1, InputFileData%TwSSDOF2 /)
+   ALLOCATE( TwFADOF(p%NTwFAModes), TwSSDOF(p%NTwSSModes), STAT=ErrStat )
+   IF ( ErrStat /= 0 ) THEN
+      CALL ExitThisRoutine( ErrID_Fatal, ' Could not allocate memory for the local TwFADOF/TwSSDOF arrays.' )
+      RETURN
+   ENDIF
+   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+      ! item 5: modal path -- requesting a mode IS enabling it (all N requested modes enabled).
+      TwFADOF = .TRUE.
+      TwSSDOF = .TRUE.
+   ELSE
+      ! item 5: legacy path -- TwFADOF1/2 (bit-exact).
+      TwFADOF = (/ InputFileData%TwFADOF1, InputFileData%TwFADOF2 /)   ! local LOGICAL(2)
+      TwSSDOF = (/ InputFileData%TwSSDOF1, InputFileData%TwSSDOF2 /)
+   END IF
    DO I = 1,p%NTwFAModes
       p%DOF_Flag(p%DOF_TFA(I)) = TwFADOF(I)
       p%DOF_Desc(p%DOF_TFA(I)) = TRIM(TwrModeOrd(I))//' tower fore-aft bending mode DOF (internal DOF index = DOF_TFA'//TRIM(Num2LStr(I))//'), m'
@@ -2399,13 +2411,12 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
 
 
    IF ( p%NumBl == 2 )  THEN ! 2-blader
-      p%NPH = 12                         ! Number of DOFs that contribute to the angular velocity of the hub            (body H) in the inertia frame.
-      p%NPM = 16                         ! Number of DOFs that contribute to the angular velocity of the blade elements (body M) in the inertia frame.
+      p%NPH = 12
+      p%NPM = 16
    ELSE                    ! 3-blader
-      p%NPH = 11                         ! Number of DOFs that contribute to the angular velocity of the hub            (body H) in the inertia frame.
-      p%NPM = 15                         ! Number of DOFs that contribute to the angular velocity of the blade elements (body M) in the inertia frame.
+      p%NPH = 11
+      p%NPM = 15
    ENDIF
-
 
    ALLOCATE ( p%PH(p%NPH),  p%PM(p%NumBl,p%NPM), STAT=ErrStat )
    IF ( ErrStat /= 0 )  THEN
@@ -2413,27 +2424,19 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
       RETURN
    ENDIF
 
-      ! Array of DOF indices (pointers) that contribute to the angular velocity of the hub (body H) in the inertia frame:
    p%PH(1:11) = (/ DOF_R, DOF_P, DOF_Y, p%DOF_TFA(1), p%DOF_TSS(1), p%DOF_TFA(2), p%DOF_TSS(2), p%DOF_Yaw, p%DOF_RFrl, p%DOF_GeAz, p%DOF_DrTr /)
 
    IF ( p%NumBl == 2 )  THEN ! 2-blader (add p%DOF_Teet to the arrays)
-
       p%PH(12) = p%DOF_Teet
-
-         ! Array of DOF indices (pointers) that contribute to the angular velocity of the blade elements (body M) in the inertia frame:
       DO K = 1,p%NumBl ! Loop through all blades
          p%PM(K,:) = (/ DOF_R, DOF_P, DOF_Y, p%DOF_TFA(1), p%DOF_TSS(1), p%DOF_TFA(2), p%DOF_TSS(2), p%DOF_Yaw, p%DOF_RFrl, p%DOF_GeAz, p%DOF_DrTr, &
                         p%DOF_Teet,  p%DOF_BP(K) , p%DOF_BF(K,1) , p%DOF_BE(K,1)    , p%DOF_BF(K,2)          /)
-      ENDDO          ! K - All blades
-
+      ENDDO
    ELSE  ! 3-blader
-
-         ! Array of DOF indices (pointers) that contribute to the angular velocity of the blade elements (body M) in the inertia frame:
       DO K = 1,p%NumBl ! Loop through all blades
          p%PM(K,:) = (/ DOF_R, DOF_P, DOF_Y, p%DOF_TFA(1), p%DOF_TSS(1), p%DOF_TFA(2), p%DOF_TSS(2), p%DOF_Yaw, p%DOF_RFrl, p%DOF_GeAz, p%DOF_DrTr, &
                                    p%DOF_BP(K) , p%DOF_BF(K,1) , p%DOF_BE(K,1)    , p%DOF_BF(K,2)         /)
-      ENDDO          ! K - All blades
-
+      ENDDO
    ENDIF
 
 
@@ -5203,13 +5206,21 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
 
 
       ! Initialize the generalized tower masses using tower-top mass effects:
-
-   DO I = 1,p%NTwFAModes  ! Loop through all tower modes in a single direction
-      MTFA(I,I) = p%TwrTpMass
-   ENDDO       ! I - All tower modes in a single direction
-   DO I = 1,p%NTwSSModes  ! Loop through all tower modes in a single direction
-      MTSS(I,I) = p%TwrTpMass
-   ENDDO       ! I - All tower modes in a single direction
+      ! Modal path (item 8b): full N x N init -- every mode is normalized to
+      ! unit tower-top translation, so the tip-mass contribution to MTFA(i,j)
+      ! is TwrTpMass for every (i,j) pair, not just the diagonal. Legacy path
+      ! (bit-exact, unchanged): diagonal only -- cross terms are never used.
+   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+      MTFA = p%TwrTpMass
+      MTSS = p%TwrTpMass
+   ELSE
+      DO I = 1,p%NTwFAModes  ! Loop through all tower modes in a single direction
+         MTFA(I,I) = p%TwrTpMass
+      ENDDO       ! I - All tower modes in a single direction
+      DO I = 1,p%NTwSSModes  ! Loop through all tower modes in a single direction
+         MTSS(I,I) = p%TwrTpMass
+      ENDDO       ! I - All tower modes in a single direction
+   END IF
 
       ! set values for tower base (note that we haven't corrctly defined the values for (:,0,2) in the arrays below):
    p%TwrFASF(   :,0,0:1) = 0.0_ReKi
@@ -5217,48 +5228,73 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
    p%AxRedTFA(:,:,0)     = 0.0_ReKi
    p%AxRedTSS(:,:,0)     = 0.0_ReKi
 
-      ! Repack the legacy polynomial coefficients for looping over modes.
-      ! (A1' later replaces this repack + SHP with eigensolve tabulation; this is the seam.)
-   ALLOCATE( TwFAMSh(SIZE(InputFileData%TwFAM1Sh),p%NTwFAModes), &
-             TwSSMSh(SIZE(InputFileData%TwSSM1Sh),p%NTwSSModes), STAT=ErrStat )
-   IF ( ErrStat /= 0 ) THEN
-      ErrStat = ErrID_Fatal
-      ErrMsg  = 'Error allocating TwFAMSh and TwSSMSh arrays.'
-      RETURN
+   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+         ! Modal path (item 3): internal FE eigensolve tower shapes -- fills
+         ! p%TwrFASF/p%TwrSSSF for J=1..p%TTopNode (see TwrModalShapes header).
+      CALL TwrModalShapes( p, InputFileData, ErrStat, ErrMsg )
+      IF ( ErrStat >= AbortErrLev ) RETURN
+   ELSE
+         ! Legacy path (bit-exact, unchanged): repack the polynomial
+         ! coefficients for looping over modes.
+      ALLOCATE( TwFAMSh(SIZE(InputFileData%TwFAM1Sh),p%NTwFAModes), &
+                TwSSMSh(SIZE(InputFileData%TwSSM1Sh),p%NTwSSModes), STAT=ErrStat )
+      IF ( ErrStat /= 0 ) THEN
+         ErrStat = ErrID_Fatal
+         ErrMsg  = 'Error allocating TwFAMSh and TwSSMSh arrays.'
+         RETURN
+      END IF
+      TwFAMSh(:,1) = InputFileData%TwFAM1Sh(:)
+      TwFAMSh(:,2) = InputFileData%TwFAM2Sh(:)
+      TwSSMSh(:,1) = InputFileData%TwSSM1Sh(:)
+      TwSSMSh(:,2) = InputFileData%TwSSM2Sh(:)
    END IF
-   TwFAMSh(:,1) = InputFileData%TwFAM1Sh(:)
-   TwFAMSh(:,2) = InputFileData%TwFAM2Sh(:)
-   TwSSMSh(:,1) = InputFileData%TwSSM1Sh(:)
-   TwSSMSh(:,2) = InputFileData%TwSSM2Sh(:)
 
    DO J = 1,p%TwrNodes    ! Loop through the tower nodes / elements
 
 
-      ! Calculate the tower shape functions (all derivatives):
+      ! Calculate the tower shape functions (all derivatives): legacy path
+      ! only -- the modal path already tabulated the full p%TwrFASF/p%TwrSSSF
+      ! array above (TwrModalShapes).
 
-      DO I = 1,p%NTwFAModes
-         p%TwrFASF(I,J,2) = SHP( p%HNodesNorm(J), p%TwrFlexL, TwFAMSh(:,I), 2, ErrStat, ErrMsg )
-         p%TwrFASF(I,J,1) = SHP( p%HNodesNorm(J), p%TwrFlexL, TwFAMSh(:,I), 1, ErrStat, ErrMsg )
-         p%TwrFASF(I,J,0) = SHP( p%HNodesNorm(J), p%TwrFlexL, TwFAMSh(:,I), 0, ErrStat, ErrMsg )
-      END DO
-      DO I = 1,p%NTwSSModes
-         p%TwrSSSF(I,J,2) = SHP( p%HNodesNorm(J), p%TwrFlexL, TwSSMSh(:,I), 2, ErrStat, ErrMsg )
-         p%TwrSSSF(I,J,1) = SHP( p%HNodesNorm(J), p%TwrFlexL, TwSSMSh(:,I), 1, ErrStat, ErrMsg )
-         p%TwrSSSF(I,J,0) = SHP( p%HNodesNorm(J), p%TwrFlexL, TwSSMSh(:,I), 0, ErrStat, ErrMsg )
-      END DO
+      IF ( InputFileData%TwrShapeMod == 0_IntKi ) THEN
+         DO I = 1,p%NTwFAModes
+            p%TwrFASF(I,J,2) = SHP( p%HNodesNorm(J), p%TwrFlexL, TwFAMSh(:,I), 2, ErrStat, ErrMsg )
+            p%TwrFASF(I,J,1) = SHP( p%HNodesNorm(J), p%TwrFlexL, TwFAMSh(:,I), 1, ErrStat, ErrMsg )
+            p%TwrFASF(I,J,0) = SHP( p%HNodesNorm(J), p%TwrFlexL, TwFAMSh(:,I), 0, ErrStat, ErrMsg )
+         END DO
+         DO I = 1,p%NTwSSModes
+            p%TwrSSSF(I,J,2) = SHP( p%HNodesNorm(J), p%TwrFlexL, TwSSMSh(:,I), 2, ErrStat, ErrMsg )
+            p%TwrSSSF(I,J,1) = SHP( p%HNodesNorm(J), p%TwrFlexL, TwSSMSh(:,I), 1, ErrStat, ErrMsg )
+            p%TwrSSSF(I,J,0) = SHP( p%HNodesNorm(J), p%TwrFlexL, TwSSMSh(:,I), 0, ErrStat, ErrMsg )
+         END DO
+      END IF
 
 
       ! Integrate to find the generalized mass of the tower (including tower-top mass effects).
-      !   Ignore the cross-correlation terms of MTFA (i.e. MTFA(i,j) where i /= j) and MTSS
-      !   since these terms will never be used.
+      !   Modal path (item 8b): full cross-correlation MTFA(i,j)/MTSS(i,j).
+      !   Legacy path (bit-exact, unchanged): ignore the cross-correlation
+      !   terms of MTFA (i.e. MTFA(i,j) where i /= j) and MTSS since these
+      !   terms will never be used.
 
-
-      DO I = 1,p%NTwFAModes     ! Loop through all tower DOFs in one direction
-         MTFA  (I,I) = MTFA  (I,I) + p%TElmntMass(J)*p%TwrFASF(I,J,0)**2
-      ENDDO          ! I - through all tower DOFs in one direction
-      DO I = 1,p%NTwSSModes     ! Loop through all tower DOFs in one direction
-         MTSS  (I,I) = MTSS  (I,I) + p%TElmntMass(J)*p%TwrSSSF(I,J,0)**2
-      ENDDO          ! I - through all tower DOFs in one direction
+      IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+         DO I = 1,p%NTwFAModes
+            DO L = 1,p%NTwFAModes
+               MTFA(I,L) = MTFA(I,L) + p%TElmntMass(J)*p%TwrFASF(I,J,0)*p%TwrFASF(L,J,0)
+            END DO
+         END DO
+         DO I = 1,p%NTwSSModes
+            DO L = 1,p%NTwSSModes
+               MTSS(I,L) = MTSS(I,L) + p%TElmntMass(J)*p%TwrSSSF(I,J,0)*p%TwrSSSF(L,J,0)
+            END DO
+         END DO
+      ELSE
+         DO I = 1,p%NTwFAModes     ! Loop through all tower DOFs in one direction
+            MTFA  (I,I) = MTFA  (I,I) + p%TElmntMass(J)*p%TwrFASF(I,J,0)**2
+         ENDDO          ! I - through all tower DOFs in one direction
+         DO I = 1,p%NTwSSModes     ! Loop through all tower DOFs in one direction
+            MTSS  (I,I) = MTSS  (I,I) + p%TElmntMass(J)*p%TwrSSSF(I,J,0)**2
+         ENDDO          ! I - through all tower DOFs in one direction
+      END IF
 
 
       ! Integrate to find the generalized stiffness of the tower (not including gravitational
@@ -5334,17 +5370,32 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
 
 
    ! Apply the modal stiffness tuners of the tower to KTFA() and KTSS():
+   ! item 4: modal path reads the N-length FAStTunrM/SSStTunrM fields; legacy
+   ! path keeps the fixed-size FAStTunr/SSStTunr fields (bit-exact).
 
-   DO I = 1,p%NTwFAModes     ! Loop through all tower DOFs in one direction
-      DO L = 1,p%NTwFAModes  ! Loop through all tower DOFs in one direction
-         p%KTFA(I,L) = SQRT( InputFileData%FAStTunr(I)*InputFileData%FAStTunr(L) )*p%KTFA(I,L)
-      ENDDO       ! L - All tower DOFs in one direction
-   ENDDO          ! I - through all tower DOFs in one direction
-   DO I = 1,p%NTwSSModes     ! Loop through all tower DOFs in one direction
-      DO L = 1,p%NTwSSModes  ! Loop through all tower DOFs in one direction
-         p%KTSS(I,L) = SQRT( InputFileData%SSStTunr(I)*InputFileData%SSStTunr(L) )*p%KTSS(I,L)
-      ENDDO       ! L - All tower DOFs in one direction
-   ENDDO          ! I - through all tower DOFs in one direction
+   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+      DO I = 1,p%NTwFAModes     ! Loop through all tower DOFs in one direction
+         DO L = 1,p%NTwFAModes  ! Loop through all tower DOFs in one direction
+            p%KTFA(I,L) = SQRT( InputFileData%FAStTunrM(I)*InputFileData%FAStTunrM(L) )*p%KTFA(I,L)
+         ENDDO       ! L - All tower DOFs in one direction
+      ENDDO          ! I - through all tower DOFs in one direction
+      DO I = 1,p%NTwSSModes     ! Loop through all tower DOFs in one direction
+         DO L = 1,p%NTwSSModes  ! Loop through all tower DOFs in one direction
+            p%KTSS(I,L) = SQRT( InputFileData%SSStTunrM(I)*InputFileData%SSStTunrM(L) )*p%KTSS(I,L)
+         ENDDO       ! L - All tower DOFs in one direction
+      ENDDO          ! I - through all tower DOFs in one direction
+   ELSE
+      DO I = 1,p%NTwFAModes     ! Loop through all tower DOFs in one direction
+         DO L = 1,p%NTwFAModes  ! Loop through all tower DOFs in one direction
+            p%KTFA(I,L) = SQRT( InputFileData%FAStTunr(I)*InputFileData%FAStTunr(L) )*p%KTFA(I,L)
+         ENDDO       ! L - All tower DOFs in one direction
+      ENDDO          ! I - through all tower DOFs in one direction
+      DO I = 1,p%NTwSSModes     ! Loop through all tower DOFs in one direction
+         DO L = 1,p%NTwSSModes  ! Loop through all tower DOFs in one direction
+            p%KTSS(I,L) = SQRT( InputFileData%SSStTunr(I)*InputFileData%SSStTunr(L) )*p%KTSS(I,L)
+         ENDDO       ! L - All tower DOFs in one direction
+      ENDDO          ! I - through all tower DOFs in one direction
+   END IF
 
 
       ! Calculate the tower natural frequencies:
@@ -5368,31 +5419,48 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
 
 
       ! Calculate the generalized damping of the tower:
+      ! item 9: modal path uses the coupled-eigensystem construction (also
+      ! runs items 8b/8c); legacy path keeps the diagonal formula (bit-exact).
 
-   DO I = 1,p%NTwFAModes     ! Loop through all tower DOFs in one direction
-      DO L = 1,p%NTwFAModes  ! Loop through all tower DOFs in one direction
-         p%CTFA(I,L) = ( 0.01*InputFileData%TwrFADmp(L) )*p%KTFA(I,L)/( Pi*p%FreqTFA(L,1) )
-      ENDDO       ! L - All tower DOFs in one direction
-   ENDDO          ! I - All tower DOFs in one direction
-   DO I = 1,p%NTwSSModes     ! Loop through all tower DOFs in one direction
-      DO L = 1,p%NTwSSModes  ! Loop through all tower DOFs in one direction
-         p%CTSS(I,L) = ( 0.01*InputFileData%TwrSSDmp(L) )*p%KTSS(I,L)/( Pi*p%FreqTSS(L,1) )
-      ENDDO       ! L - All tower DOFs in one direction
-   ENDDO          ! I - All tower DOFs in one direction
+   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+      CALL AllocAry( p%TwrFAFreqED, p%NTwFAModes, 'p%TwrFAFreqED', ErrStat, ErrMsg ); IF ( ErrStat >= AbortErrLev ) RETURN
+      CALL AllocAry( p%TwrSSFreqED, p%NTwSSModes, 'p%TwrSSFreqED', ErrStat, ErrMsg ); IF ( ErrStat >= AbortErrLev ) RETURN
+
+      CALL TwrModalDampingAndChecks( 'FA', p%NTwFAModes, MTFA, p%KTFA + KTFAGrav, InputFileData%TwrFADmpM, p%TwrFAFreqFE, &
+                                      p%CTFA, p%TwrFAFreqED, p%TwrFAMaxCij, ErrStat, ErrMsg )
+      IF ( ErrStat >= AbortErrLev ) RETURN
+      CALL TwrModalDampingAndChecks( 'SS', p%NTwSSModes, MTSS, p%KTSS + KTSSGrav, InputFileData%TwrSSDmpM, p%TwrSSFreqFE, &
+                                      p%CTSS, p%TwrSSFreqED, p%TwrSSMaxCij, ErrStat, ErrMsg )
+      IF ( ErrStat >= AbortErrLev ) RETURN
+   ELSE
+      DO I = 1,p%NTwFAModes     ! Loop through all tower DOFs in one direction
+         DO L = 1,p%NTwFAModes  ! Loop through all tower DOFs in one direction
+            p%CTFA(I,L) = ( 0.01*InputFileData%TwrFADmp(L) )*p%KTFA(I,L)/( Pi*p%FreqTFA(L,1) )
+         ENDDO       ! L - All tower DOFs in one direction
+      ENDDO          ! I - All tower DOFs in one direction
+      DO I = 1,p%NTwSSModes     ! Loop through all tower DOFs in one direction
+         DO L = 1,p%NTwSSModes  ! Loop through all tower DOFs in one direction
+            p%CTSS(I,L) = ( 0.01*InputFileData%TwrSSDmp(L) )*p%KTSS(I,L)/( Pi*p%FreqTSS(L,1) )
+         ENDDO       ! L - All tower DOFs in one direction
+      ENDDO          ! I - All tower DOFs in one direction
+   END IF
 
 
-      ! Calculate the tower shape functions (all derivatives) at the tower-top:
+      ! Calculate the tower shape functions (all derivatives) at the tower-top: legacy
+      ! path only -- the modal path already tabulated the top row (TwrModalShapes).
 
-   DO I = 1,p%NTwFAModes
-      p%TwrFASF(I,p%TTopNode,2) = SHP( 1.0_ReKi, p%TwrFlexL, TwFAMSh(:,I), 2, ErrStat, ErrMsg )
-      p%TwrFASF(I,p%TTopNode,1) = SHP( 1.0_ReKi, p%TwrFlexL, TwFAMSh(:,I), 1, ErrStat, ErrMsg )
-      p%TwrFASF(I,p%TTopNode,0) = SHP( 1.0_ReKi, p%TwrFlexL, TwFAMSh(:,I), 0, ErrStat, ErrMsg )
-   END DO
-   DO I = 1,p%NTwSSModes
-      p%TwrSSSF(I,p%TTopNode,2) = SHP( 1.0_ReKi, p%TwrFlexL, TwSSMSh(:,I), 2, ErrStat, ErrMsg )
-      p%TwrSSSF(I,p%TTopNode,1) = SHP( 1.0_ReKi, p%TwrFlexL, TwSSMSh(:,I), 1, ErrStat, ErrMsg )
-      p%TwrSSSF(I,p%TTopNode,0) = SHP( 1.0_ReKi, p%TwrFlexL, TwSSMSh(:,I), 0, ErrStat, ErrMsg )
-   END DO
+   IF ( InputFileData%TwrShapeMod == 0_IntKi ) THEN
+      DO I = 1,p%NTwFAModes
+         p%TwrFASF(I,p%TTopNode,2) = SHP( 1.0_ReKi, p%TwrFlexL, TwFAMSh(:,I), 2, ErrStat, ErrMsg )
+         p%TwrFASF(I,p%TTopNode,1) = SHP( 1.0_ReKi, p%TwrFlexL, TwFAMSh(:,I), 1, ErrStat, ErrMsg )
+         p%TwrFASF(I,p%TTopNode,0) = SHP( 1.0_ReKi, p%TwrFlexL, TwFAMSh(:,I), 0, ErrStat, ErrMsg )
+      END DO
+      DO I = 1,p%NTwSSModes
+         p%TwrSSSF(I,p%TTopNode,2) = SHP( 1.0_ReKi, p%TwrFlexL, TwSSMSh(:,I), 2, ErrStat, ErrMsg )
+         p%TwrSSSF(I,p%TTopNode,1) = SHP( 1.0_ReKi, p%TwrFlexL, TwSSMSh(:,I), 1, ErrStat, ErrMsg )
+         p%TwrSSSF(I,p%TTopNode,0) = SHP( 1.0_ReKi, p%TwrFlexL, TwSSMSh(:,I), 0, ErrStat, ErrMsg )
+      END DO
+   END IF
 
 
       ! Integrate to find the tower axial reduction shape functions at the tower-top:
@@ -6063,8 +6131,11 @@ END SUBROUTINE SetEnabledDOFIndexArrays
 !----------------------------------------------------------------------------------------------------------------------------------
 !> Returns the ordinal string ('1st','2nd','3rd',...,'Nth') for tower-mode DOF descriptions.
 FUNCTION TwrModeOrd( i ) RESULT( s )
+   ! item 7: widened to CHARACTER(6) so the modal path's N-mode names (up to
+   ! "99th" and beyond) don't truncate; every call site TRIMs the result
+   ! (grep-verified), so modes 1-2 ('1st'/'2nd') are unchanged at use.
    INTEGER(IntKi), INTENT(IN) :: i
-   CHARACTER(4)               :: s
+   CHARACTER(6)               :: s
    SELECT CASE ( i )
    CASE (1);      s = '1st'
    CASE (2);      s = '2nd'
@@ -6072,6 +6143,16 @@ FUNCTION TwrModeOrd( i ) RESULT( s )
    CASE DEFAULT;  s = TRIM(Num2LStr(i))//'th'
    END SELECT
 END FUNCTION TwrModeOrd
+!----------------------------------------------------------------------------------------------------------------------------------
+!> item 6: generalized linearization perturbation-size schedule for tower
+!! FA/SS mode DOFs, replacing the legacy PARAMETER(2) tables. Reproduces the
+!! legacy pair (0.020, 0.002) exactly at modes 1,2: 0.2*0.1**1=0.020,
+!! 0.2*0.1**2=0.002 -- keeping legacy .lin output bit-exact.
+PURE FUNCTION TwrModePerturbFact( mode ) RESULT( f )
+   INTEGER(IntKi), INTENT(IN) :: mode
+   REAL(R8Ki)                 :: f
+   f = 0.2_R8Ki * 0.1_R8Ki**mode
+END FUNCTION TwrModePerturbFact
 !----------------------------------------------------------------------------------------------------------------------------------
 SUBROUTINE SetTowerDOFMap( p, ErrStat, ErrMsg )
 ! Build the runtime DOF index map. Tower FA/SS DOFs interleave (FA1,SS1,FA2,SS2,...)
@@ -6631,6 +6712,189 @@ SUBROUTINE TwrModalShapesDir( p, InputFileData, Dir, N, StiffDir, SF, FreqFE, Er
    DEALLOCATE( K, M, Mfe, EigVect, Omega )
 
 END SUBROUTINE TwrModalShapesDir
+!----------------------------------------------------------------------------------------------------------------------------------
+!> A1' Task 5, items 8b/8c/9: modal-path tower damping calibration and its
+!! consistency checks, run once per direction (Dir = 'FA' or 'SS') from
+!! Coeff after the full ED-metric mass/stiffness matrices (MFull, KEff =
+!! KTFA+KTFAGrav or KTSS+KTSSGrav) are assembled.
+!!   - item 8b (warn): max ED-metric mass cross-correlation c_ij of MFull.
+!!   - item 8c (warn): frequencies of the generalized eigenproblem
+!!     (KEff, MFull) alongside the FE-solve frequencies (FreqFE, from
+!!     TwrModalShapes/item 8a) -- differences are expected (tip rotary-
+!!     inertia/static-moment terms absent from the ED metric).
+!!   - item 9 (fatal delivered-zeta gate): the coupled-eigensystem damping
+!!     construction C = M*Phi*diag(2*zeta_r*omega_r/m_r)*Phi^T*M (Phi/omega_r
+!!     from the SAME item-8c eigensolve, m_r = phi_r^T*M*phi_r), which
+!!     delivers zeta_r on every physical mode as a linear-algebra identity;
+!!     verified here by an independent state-matrix (2Nx2N, xdot=Ax via the
+!!     (A,B) generalized pencil A=[[0,I],[-K,-C]], B=[[I,0],[0,M]])
+!!     eigenanalysis (LAPACK_DGGEV) recovering each zeta_r to 1e-6 relative.
+!!     Python oracle: proto/src/towerproto/damping_convention.py
+!!     `coupled_damping_matrix` + proto/tests/test_coupled_damping.py.
+SUBROUTINE TwrModalDampingAndChecks( Dir, N, MFull, KEff, DmpPct, FreqFE, C, FreqED, MaxCij, ErrStat, ErrMsg )
+   CHARACTER(*),   INTENT(IN)    :: Dir           !< 'FA' or 'SS' (for messages only)
+   INTEGER(IntKi), INTENT(IN)    :: N             !< Number of retained modes for this direction
+   REAL(ReKi),     INTENT(IN)    :: MFull(:,:)    !< Full ED-metric generalized mass matrix (N,N), item 8b
+   REAL(ReKi),     INTENT(IN)    :: KEff(:,:)     !< KTFA+KTFAGrav or KTSS+KTSSGrav (N,N)
+   REAL(ReKi),     INTENT(IN)    :: DmpPct(:)     !< TwrFADmpM or TwrSSDmpM, size N, percent-of-critical
+   REAL(ReKi),     INTENT(IN)    :: FreqFE(:)     !< FE-solve frequencies (item 8a/TwrModalShapes), Hz, size N
+   REAL(ReKi),     INTENT(OUT)   :: C(:,:)        !< Coupled damping matrix (N,N) -> p%CTFA or p%CTSS
+   REAL(ReKi),     INTENT(OUT)   :: FreqED(:)     !< item 8c ED-metric coupled frequencies, Hz, size N
+   REAL(ReKi),     INTENT(OUT)   :: MaxCij        !< item 8b max cross-correlation
+   INTEGER(IntKi), INTENT(OUT)   :: ErrStat
+   CHARACTER(*),   INTENT(OUT)   :: ErrMsg
+
+   REAL(R8Ki), ALLOCATABLE :: M8(:,:), K8(:,:), EigVect(:,:), Omega(:), C8(:,:), Mphi(:)
+   REAL(R8Ki), ALLOCATABLE :: A(:,:), B(:,:), ALPHAR(:), ALPHAI(:), BETA(:), VL(:,:), VR(:,:), WORK(:)
+   REAL(R8Ki), ALLOCATABLE :: zModulus(:), zZeta(:)
+   REAL(R8Ki)  :: cij, m_r, zeta_r, coef, relerr, realL, imagL, modulus, ztmp
+   INTEGER(IntKi) :: I, J, r, ndof2, LWORK, allocStat, nz, itmp
+   INTEGER(IntKi) :: ErrStat2
+   CHARACTER(ErrMsgLen) :: ErrMsg2
+   CHARACTER(*), PARAMETER :: RoutineName = 'TwrModalDampingAndChecks'
+
+   ErrStat = ErrID_None
+   ErrMsg  = ''
+
+      ! --- Item 8b (warn): max ED-metric mass cross-correlation. ---
+   MaxCij = 0.0_ReKi
+   DO I = 1,N-1
+      DO J = I+1,N
+         cij = ABS( MFull(I,J) ) / SQRT( MFull(I,I)*MFull(J,J) )
+         IF ( cij > MaxCij ) MaxCij = REAL(cij,ReKi)
+      END DO
+   END DO
+   IF ( MaxCij > 0.3_ReKi ) THEN
+      CALL SetErrStat( ErrID_Warn, 'TwrModalDampingAndChecks: item 8b '//Dir//' max ED-metric mass cross-correlation '// &
+                        TRIM(Num2LStr(MaxCij))//' > 0.3; reported diagonal frequencies -- not runtime dynamics or damping -- '// &
+                        'carry the metric-mismatch approximation (Kane Appendix A).', ErrStat, ErrMsg, RoutineName )
+   END IF
+
+      ! --- item 8c eigensolve of (KEff, MFull), reused below for item 9. ---
+   ALLOCATE( M8(N,N), K8(N,N), EigVect(N,N), Omega(N), STAT=allocStat )
+   IF ( allocStat /= 0 ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: could not allocate item-8c eigenproblem arrays for '//Dir//'.', ErrStat, ErrMsg, RoutineName )
+      RETURN
+   END IF
+   M8 = REAL(MFull,R8Ki)
+   K8 = REAL(KEff, R8Ki)
+   CALL EigenSolve( K8, M8, N, .TRUE., EigVect, Omega, ErrStat2, ErrMsg2 )
+   CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
+   IF ( ErrStat >= AbortErrLev ) RETURN
+
+   DO r = 1,N
+      FreqED(r) = REAL( Omega(r)/(2.0_R8Ki*PI_D), ReKi )
+      relerr = ABS( REAL(FreqED(r),R8Ki) - REAL(FreqFE(r),R8Ki) ) / REAL(FreqFE(r),R8Ki)
+      IF ( relerr > 0.10_R8Ki ) THEN
+         CALL SetErrStat( ErrID_Warn, 'TwrModalDampingAndChecks: item 8c '//Dir//' mode '//TRIM(Num2LStr(r))// &
+                           ' downstream ED-metric frequency differs from the FE-solve frequency by '// &
+                           TRIM(Num2LStr(100.0_ReKi*REAL(relerr,ReKi)))//'% (> 10%; expected -- tip rotary-inertia/'// &
+                           'static-moment terms are absent from the ED metric).', ErrStat, ErrMsg, RoutineName )
+      END IF
+   END DO
+
+      ! --- item 9: coupled damping construction, C = M*Phi*diag(2*zeta_r*omega_r/m_r)*Phi^T*M. ---
+   ALLOCATE( C8(N,N), Mphi(N), STAT=allocStat )
+   IF ( allocStat /= 0 ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: could not allocate item-9 damping arrays for '//Dir//'.', ErrStat, ErrMsg, RoutineName )
+      RETURN
+   END IF
+   C8 = 0.0_R8Ki
+   DO r = 1,N
+      m_r    = DOT_PRODUCT( EigVect(:,r), MATMUL( REAL(MFull,R8Ki), EigVect(:,r) ) )
+      zeta_r = 0.01_R8Ki * REAL(DmpPct(r),R8Ki)
+      coef   = 2.0_R8Ki*zeta_r*Omega(r) / m_r
+      Mphi   = MATMUL( REAL(MFull,R8Ki), EigVect(:,r) )
+      DO I = 1,N
+         DO J = 1,N
+            C8(I,J) = C8(I,J) + coef*Mphi(I)*Mphi(J)
+         END DO
+      END DO
+   END DO
+   C = REAL(C8,ReKi)
+
+      ! --- item 9 fatal gate: independent 2Nx2N state-matrix eigenanalysis
+      !     (A,B) generalized pencil A=[[0,I],[-K,-C]], B=[[I,0],[0,M]] --
+      !     recovers each zeta_r to 1e-6 relative or this is fatal (an exact
+      !     linear-algebra identity in exact arithmetic; a miss means an
+      !     assembly bug). ---
+   ndof2 = 2*N
+   ALLOCATE( A(ndof2,ndof2), B(ndof2,ndof2), ALPHAR(ndof2), ALPHAI(ndof2), BETA(ndof2), &
+             VL(1,1), VR(1,1), zModulus(N), zZeta(N), STAT=allocStat )
+   IF ( allocStat /= 0 ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: could not allocate item-9 state-matrix arrays for '//Dir//'.', ErrStat, ErrMsg, RoutineName )
+      RETURN
+   END IF
+   A = 0.0_R8Ki
+   B = 0.0_R8Ki
+   DO I = 1,N
+      A(I,N+I) = 1.0_R8Ki
+      B(I,I)   = 1.0_R8Ki
+   END DO
+   A(N+1:2*N,1:N)     = -REAL(KEff,R8Ki)
+   A(N+1:2*N,N+1:2*N) = -C8
+   B(N+1:2*N,N+1:2*N) = REAL(MFull,R8Ki)
+
+   LWORK = 8*ndof2 + 16
+   ALLOCATE( WORK(LWORK), STAT=allocStat )
+   IF ( allocStat /= 0 ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: could not allocate item-9 LAPACK work array for '//Dir//'.', ErrStat, ErrMsg, RoutineName )
+      RETURN
+   END IF
+
+   CALL LAPACK_DGGEV( 'N', 'N', ndof2, A, B, ALPHAR, ALPHAI, BETA, VL, VR, WORK, LWORK, ErrStat2, ErrMsg2 )
+   CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
+   IF ( ErrStat >= AbortErrLev ) RETURN
+
+      ! Keep the positive-imaginary-part root of each complex-conjugate pair
+      ! (both roots give the identical zeta, so keeping both double-counts).
+   nz = 0
+   DO J = 1,ndof2
+      IF ( ABS(BETA(J)) < 1.0e-30_R8Ki ) CYCLE
+      realL = ALPHAR(J)/BETA(J)
+      imagL = ALPHAI(J)/BETA(J)
+      IF ( imagL <= 1.0e-9_R8Ki ) CYCLE
+      modulus = SQRT( realL**2 + imagL**2 )
+      nz = nz + 1
+      IF ( nz > N ) THEN
+         CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: item 9 state-matrix eigenanalysis for '//Dir// &
+                           ' returned more than N underdamped mode pairs; assembly bug.', ErrStat, ErrMsg, RoutineName )
+         RETURN
+      END IF
+      zModulus(nz) = modulus
+      zZeta(nz)    = -realL/modulus
+   END DO
+   IF ( nz /= N ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: item 9 state-matrix eigenanalysis for '//Dir//' found '// &
+                        TRIM(Num2LStr(nz))//' underdamped mode pairs, expected '//TRIM(Num2LStr(N))//'.', ErrStat, ErrMsg, RoutineName )
+      RETURN
+   END IF
+
+      ! Sort ascending by modulus (=omega) -- physical mode order 1..N, matching EigVect/Omega's order.
+   DO I = 1,N-1
+      DO J = I+1,N
+         IF ( zModulus(J) < zModulus(I) ) THEN
+            ztmp = zModulus(I); zModulus(I) = zModulus(J); zModulus(J) = ztmp
+            ztmp = zZeta(I);    zZeta(I)    = zZeta(J);    zZeta(J)    = ztmp
+         END IF
+      END DO
+   END DO
+
+   DO r = 1,N
+      zeta_r = 0.01_R8Ki * REAL(DmpPct(r),R8Ki)
+      relerr = ABS( zZeta(r) - zeta_r ) / zeta_r
+      IF ( relerr > 1.0e-6_R8Ki ) THEN
+         CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: item 9 FATAL delivered-zeta gate failed for '//Dir// &
+                           ' mode '//TRIM(Num2LStr(r))//': requested zeta='//TRIM(Num2LStr(REAL(zeta_r,ReKi)))// &
+                           ', delivered zeta='//TRIM(Num2LStr(REAL(zZeta(r),ReKi)))//', rel err='// &
+                           TRIM(Num2LStr(REAL(relerr,ReKi)))//' > 1e-6.', ErrStat, ErrMsg, RoutineName )
+         RETURN
+      END IF
+   END DO
+
+   DEALLOCATE( M8, K8, EigVect, Omega, C8, Mphi, A, B, ALPHAR, ALPHAI, BETA, VL, VR, WORK, zModulus, zZeta )
+
+END SUBROUTINE TwrModalDampingAndChecks
 !----------------------------------------------------------------------------------------------------------------------------------
 !> This routine is used to define the internal coordinate systems for this particular time step.
 !! It also sets the TeeterAng and TeetAngVel for this time step.
@@ -11656,8 +11920,6 @@ subroutine ED_InitVars(u, p, x, y, m, Vars, InputFileData, Linearize, ErrStat, E
    logical                       :: TwFADOF(p%NTwFAModes)  ! Local repack of TwFADOF1/TwFADOF2 for looping
    logical                       :: TwSSDOF(p%NTwSSModes)  ! Local repack of TwSSDOF1/TwSSDOF2 for looping
    integer(IntKi)                :: nPair                  ! Number of interleaved FA/SS mode pairs (legacy .lin name/order contract)
-   real(R8Ki), parameter         :: TwrFAPerturbFact(2) = (/ 0.020_R8Ki, 0.002_R8Ki /)  ! legacy per-mode Perturb factors (fore-aft)
-   real(R8Ki), parameter         :: TwrSSPerturbFact(2) = (/ 0.020_R8Ki, 0.002_R8Ki /)  ! legacy per-mode Perturb factors (side-to-side)
 
    ErrStat = ErrID_None
    ErrMsg = ""
@@ -11715,25 +11977,31 @@ subroutine ED_InitVars(u, p, x, y, m, Vars, InputFileData, Linearize, ErrStat, E
    ! Tower fore-aft / side-to-side bending-mode DOFs.
    ! Legacy call order was interleaved by mode number (FA1, SS1, FA2, SS2, ...); reproduce that
    ! order exactly since Vars%x registration order sets the .lin state ordering (bit-for-bit).
-   ! TwrFAPerturbFact/TwrSSPerturbFact hard-code the legacy 2-mode Perturb schedule (0.020, 0.002,
-   ! decreasing by mode); a general N-mode formula is left to a future generalization of the tower
-   ! input path (still fixed at 2+2 here).
-   TwFADOF = (/ InputFileData%TwFADOF1, InputFileData%TwFADOF2 /)   ! local LOGICAL(2)
-   TwSSDOF = (/ InputFileData%TwSSDOF1, InputFileData%TwSSDOF2 /)
+   ! item 6: Perturb(mode) = 0.2*0.1**mode reproduces the legacy 2-mode
+   ! schedule (0.020, 0.002) exactly at modes 1,2 (TwrFAPerturbFact/
+   ! TwrSSPerturbFact below), and generalizes to any N.
+   ! item 5: modal path enables all N requested modes; legacy path uses TwFADOF1/2.
+   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+      TwFADOF = .TRUE.
+      TwSSDOF = .TRUE.
+   ELSE
+      TwFADOF = (/ InputFileData%TwFADOF1, InputFileData%TwFADOF2 /)   ! local LOGICAL(2)
+      TwSSDOF = (/ InputFileData%TwSSDOF1, InputFileData%TwSSDOF2 /)
+   END IF
 
    nPair = MIN(p%NTwFAModes, p%NTwSSModes)
    do i = 1, nPair
       call MV_AddVar(Vars%x, 'TowerFA'//trim(Num2LStr(i)), FieldTransDisp, &
                      DL=DatLoc(ED_x_QT), iAry=p%DOF_TFA(i), &
                      Flags=VF_DerivOrder2, &
-                     Perturb=TwrFAPerturbFact(i) * D2R_D * p%TwrFlexL, &
+                     Perturb=TwrModePerturbFact(i) * D2R_D * p%TwrFlexL, &
                      LinNames=[trim(TwrModeOrd(i))//' tower fore-aft bending mode DOF (internal DOF index = DOF_TFA'//trim(Num2LStr(i))//'), m'], &
                      Active=TwFADOF(i))
 
       call MV_AddVar(Vars%x, 'TowerSS'//trim(Num2LStr(i)), FieldTransDisp, &
                      DL=DatLoc(ED_x_QT), iAry=p%DOF_TSS(i), &
                      Flags=VF_DerivOrder2, &
-                     Perturb=TwrSSPerturbFact(i) * D2R_D * p%TwrFlexL, &
+                     Perturb=TwrModePerturbFact(i) * D2R_D * p%TwrFlexL, &
                      LinNames=[trim(TwrModeOrd(i))//' tower side-to-side bending mode DOF (internal DOF index = DOF_TSS'//trim(Num2LStr(i))//'), m'], &
                      Active=TwSSDOF(i))
    end do
@@ -11742,7 +12010,7 @@ subroutine ED_InitVars(u, p, x, y, m, Vars, InputFileData, Linearize, ErrStat, E
       call MV_AddVar(Vars%x, 'TowerFA'//trim(Num2LStr(i)), FieldTransDisp, &
                      DL=DatLoc(ED_x_QT), iAry=p%DOF_TFA(i), &
                      Flags=VF_DerivOrder2, &
-                     Perturb=TwrFAPerturbFact(i) * D2R_D * p%TwrFlexL, &
+                     Perturb=TwrModePerturbFact(i) * D2R_D * p%TwrFlexL, &
                      LinNames=[trim(TwrModeOrd(i))//' tower fore-aft bending mode DOF (internal DOF index = DOF_TFA'//trim(Num2LStr(i))//'), m'], &
                      Active=TwFADOF(i))
    end do
@@ -11751,7 +12019,7 @@ subroutine ED_InitVars(u, p, x, y, m, Vars, InputFileData, Linearize, ErrStat, E
       call MV_AddVar(Vars%x, 'TowerSS'//trim(Num2LStr(i)), FieldTransDisp, &
                      DL=DatLoc(ED_x_QT), iAry=p%DOF_TSS(i), &
                      Flags=VF_DerivOrder2, &
-                     Perturb=TwrSSPerturbFact(i) * D2R_D * p%TwrFlexL, &
+                     Perturb=TwrModePerturbFact(i) * D2R_D * p%TwrFlexL, &
                      LinNames=[trim(TwrModeOrd(i))//' tower side-to-side bending mode DOF (internal DOF index = DOF_TSS'//trim(Num2LStr(i))//'), m'], &
                      Active=TwSSDOF(i))
    end do
