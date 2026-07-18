@@ -6158,6 +6158,159 @@ PURE FUNCTION TwrAxRedDisp( p, QT, node ) RESULT( dz )
    dz = 0.5*dz
 END FUNCTION TwrAxRedDisp
 !----------------------------------------------------------------------------------------------------------------------------------
+!> Returns the 4x4 planar Hermite Euler-Bernoulli element stiffness (Ke) and
+!! consistent mass (Me) matrices for a single 2-node tower element (local DOF
+!! order w1, th1, w2, th2), uniform EI and mu over the element length h.
+!! Transcribed verbatim from the Task-1 Python reference
+!! (proto/src/towerproto/ebref.py, `_element_matrices`) -- these numbers are
+!! the spec, not re-derived here.
+PURE SUBROUTINE TwrElemKM_EB( EI, mu, h, Ke, Me )
+   REAL(R8Ki), INTENT(IN)  :: EI          !< Element bending stiffness [N m^2]
+   REAL(R8Ki), INTENT(IN)  :: mu          !< Element lineal mass density [kg/m]
+   REAL(R8Ki), INTENT(IN)  :: h           !< Element length [m]
+   REAL(R8Ki), INTENT(OUT) :: Ke(4,4)     !< Element stiffness matrix
+   REAL(R8Ki), INTENT(OUT) :: Me(4,4)     !< Element consistent mass matrix
+
+   Ke(1,:) = (/  12.0_R8Ki,     6.0_R8Ki*h,    -12.0_R8Ki,     6.0_R8Ki*h   /)
+   Ke(2,:) = (/   6.0_R8Ki*h,   4.0_R8Ki*h*h,   -6.0_R8Ki*h,   2.0_R8Ki*h*h /)
+   Ke(3,:) = (/ -12.0_R8Ki,    -6.0_R8Ki*h,     12.0_R8Ki,    -6.0_R8Ki*h   /)
+   Ke(4,:) = (/   6.0_R8Ki*h,   2.0_R8Ki*h*h,   -6.0_R8Ki*h,   4.0_R8Ki*h*h /)
+   Ke      = (EI / h**3) * Ke
+
+   Me(1,:) = (/ 156.0_R8Ki,     22.0_R8Ki*h,     54.0_R8Ki,    -13.0_R8Ki*h   /)
+   Me(2,:) = (/  22.0_R8Ki*h,    4.0_R8Ki*h*h,   13.0_R8Ki*h,   -3.0_R8Ki*h*h /)
+   Me(3,:) = (/  54.0_R8Ki,     13.0_R8Ki*h,    156.0_R8Ki,    -22.0_R8Ki*h   /)
+   Me(4,:) = (/ -13.0_R8Ki*h,   -3.0_R8Ki*h*h,  -22.0_R8Ki*h,    4.0_R8Ki*h*h /)
+   Me      = (mu * h / 420.0_R8Ki) * Me
+
+END SUBROUTINE TwrElemKM_EB
+!----------------------------------------------------------------------------------------------------------------------------------
+!> Assembles the planar EB tower element matrices (TwrElemKM_EB) into the
+!! constrained cantilever system. Mesh convention (binding): p%TwrNodes
+!! elements; element J spans [HNodes(J)-DHNodes(J)/2, HNodes(J)+DHNodes(J)/2]
+!! with uniform EI = StiffDir(J), mu = p%MassT(J), h = p%DHNodes(J); FE nodes
+!! are the element boundaries (node 0 = tower base = fixed; node TwrNodes =
+!! tower top). Global DOF (2k-1, 2k) = (w, th) at boundary node k, k =
+!! 1..TwrNodes. The base node is eliminated at assembly (not zeroed):
+!! element 1's local DOFs 1-2 (its bottom node) map to global indices <1 and
+!! are dropped from the scatter-add, mirroring SubDyn's AssembleKM pattern
+!! (SD_FEM.f90, `Init%K(IDOF,IDOF) = ... + Ke`). Tip mass/inertia (TipM,
+!! TipS, TipI -- Task 4 computes them) are added at the last node's 2x2
+!! block: M(n-1,n-1)+=TipM; M(n-1,n)+=TipS; M(n,n-1)+=TipS; M(n,n)+=TipI,
+!! n = 2*p%TwrNodes.
+SUBROUTINE TwrAssembleKM( p, StiffDir, TipM, TipS, TipI, K, M, ErrStat, ErrMsg )
+   TYPE(ED_ParameterType), INTENT(IN)  :: p            !< Parameters (uses TwrNodes, DHNodes, MassT, TwrFlexL)
+   REAL(R8Ki),              INTENT(IN)  :: StiffDir(:)  !< Per-node EI for the requested direction (p%StiffTFA or p%StiffTSS, promoted to R8Ki), size TwrNodes
+   REAL(R8Ki),              INTENT(IN)  :: TipM         !< Tip mass [kg]
+   REAL(R8Ki),              INTENT(IN)  :: TipS         !< Tip mass-offset static moment, sum(m_i*z_i) [kg m]
+   REAL(R8Ki),              INTENT(IN)  :: TipI         !< Tip rotary inertia about the tip node [kg m^2]
+   REAL(R8Ki),              INTENT(OUT) :: K(:,:)       !< Constrained cantilever stiffness matrix, size (2*TwrNodes, 2*TwrNodes)
+   REAL(R8Ki),              INTENT(OUT) :: M(:,:)       !< Constrained cantilever mass matrix, size (2*TwrNodes, 2*TwrNodes)
+   INTEGER(IntKi),          INTENT(OUT) :: ErrStat      !< Error status of the operation
+   CHARACTER(*),            INTENT(OUT) :: ErrMsg       !< Error message if ErrStat /= ErrID_None
+
+   REAL(R8Ki)                    :: Ke(4,4), Me(4,4)
+   REAL(R8Ki)                    :: h, mu
+   INTEGER(IntKi)                :: J, ii, jj, n
+   INTEGER(IntKi)                :: IDOF(4)
+   CHARACTER(*), PARAMETER       :: RoutineName = 'TwrAssembleKM'
+
+      ! --- Temporary unit self-check (Task 3 Step 2; deleted in Task 7). ---
+      ! Uniform cantilever beam: EI = 1e10 N m^2, mu = 500 kg/m, L = 100 m,
+      ! 200 elements (h = 0.5 m), no tip mass/inertia. Verifies mode-1
+      ! frequency against the analytic EB cantilever formula
+      !    f1 = (lambda1^2 / (2*pi)) * sqrt(EI / (mu*L^4)), lambda1 = 1.87510407
+      ! Computed precisely here (Python, double precision):
+      !    EI/(mu*L^4) = 1e10/(500*100^4) = 0.2 ; sqrt(0.2) = 0.4472135955
+      !    lambda1^2 = 3.5160152733 ; f1 = 3.5160152733*0.4472135955/(2*pi)
+      !              = 0.2502567974 Hz
+      ! (Note: the task brief's stated "0.79095 Hz" does not reproduce from
+      ! this formula with these inputs -- 0.2502567974 Hz is this routine's
+      ! own precise evaluation of the cited formula and is what SelfTest
+      ! checks against, per the brief's "compute it precisely yourself".)
+   BLOCK
+      LOGICAL, PARAMETER      :: SelfTest = .FALSE.
+      INTEGER(IntKi), PARAMETER :: nElT = 200
+      REAL(R8Ki),     PARAMETER :: EIt = 1.0e10_R8Ki, muT = 500.0_R8Ki, Lt = 100.0_R8Ki
+      REAL(R8Ki),     PARAMETER :: f1_analytic = 0.2502567974_R8Ki
+      REAL(R8Ki), ALLOCATABLE  :: Kt(:,:), Mt(:,:), EigVectt(:,:), Omegat(:)
+      REAL(R8Ki)                :: ht, f1_num
+      INTEGER(IntKi)             :: JT, iiT, jjT, nT, IDOFt(4)
+      INTEGER(IntKi)             :: ErrStat3
+      CHARACTER(ErrMsgLen)       :: ErrMsg3
+
+      IF (SelfTest) THEN
+         nT = 2*nElT
+         ht = Lt / REAL(nElT,R8Ki)
+         ALLOCATE( Kt(nT,nT), Mt(nT,nT), EigVectt(nT,nT), Omegat(nT) )
+         Kt = 0.0_R8Ki
+         Mt = 0.0_R8Ki
+         DO JT = 1,nElT
+            CALL TwrElemKM_EB( EIt, muT, ht, Ke, Me )
+            IDOFt = (/ 2*JT-3, 2*JT-2, 2*JT-1, 2*JT /)
+            DO jjT = 1,4
+               IF ( IDOFt(jjT) < 1 ) CYCLE
+               DO iiT = 1,4
+                  IF ( IDOFt(iiT) < 1 ) CYCLE
+                  Kt(IDOFt(iiT),IDOFt(jjT)) = Kt(IDOFt(iiT),IDOFt(jjT)) + Ke(iiT,jjT)
+                  Mt(IDOFt(iiT),IDOFt(jjT)) = Mt(IDOFt(iiT),IDOFt(jjT)) + Me(iiT,jjT)
+               END DO
+            END DO
+         END DO
+         CALL EigenSolve( Kt, Mt, nT, .TRUE., EigVectt, Omegat, ErrStat3, ErrMsg3 )
+         IF ( ErrStat3 >= AbortErrLev ) THEN
+            WRITE(*,*) 'TwrAssembleKM SelfTest: EigenSolve FAILED: ', TRIM(ErrMsg3)
+         ELSE
+            f1_num = Omegat(1) / (2.0_R8Ki*PI_D)
+            WRITE(*,*) 'TwrAssembleKM SelfTest: f1_numeric =', f1_num, &
+                        ' f1_analytic =', f1_analytic, &
+                        ' rel_err =', ABS(f1_num-f1_analytic)/f1_analytic
+         END IF
+         DEALLOCATE( Kt, Mt, EigVectt, Omegat )
+      END IF
+   END BLOCK
+
+   ErrStat = ErrID_None
+   ErrMsg  = ''
+
+   n = 2*p%TwrNodes
+
+   IF ( SIZE(K,1) /= n .OR. SIZE(K,2) /= n .OR. SIZE(M,1) /= n .OR. SIZE(M,2) /= n ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwrAssembleKM: K and M must be sized (2*p%TwrNodes, 2*p%TwrNodes).', ErrStat, ErrMsg, RoutineName )
+      RETURN
+   END IF
+   IF ( SIZE(StiffDir) /= p%TwrNodes ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwrAssembleKM: StiffDir must have size p%TwrNodes.', ErrStat, ErrMsg, RoutineName )
+      RETURN
+   END IF
+
+   K = 0.0_R8Ki
+   M = 0.0_R8Ki
+
+   DO J = 1,p%TwrNodes
+      h  = REAL( p%DHNodes(J), R8Ki )
+      mu = REAL( p%MassT(J),   R8Ki )
+      CALL TwrElemKM_EB( StiffDir(J), mu, h, Ke, Me )
+
+      IDOF = (/ 2*J-3, 2*J-2, 2*J-1, 2*J /)   ! element 1's first two indices (<1) are the eliminated base-node DOFs
+      DO jj = 1,4
+         IF ( IDOF(jj) < 1 ) CYCLE
+         DO ii = 1,4
+            IF ( IDOF(ii) < 1 ) CYCLE
+            K(IDOF(ii),IDOF(jj)) = K(IDOF(ii),IDOF(jj)) + Ke(ii,jj)
+            M(IDOF(ii),IDOF(jj)) = M(IDOF(ii),IDOF(jj)) + Me(ii,jj)
+         END DO
+      END DO
+   END DO
+
+      ! Lumped tip mass/inertia at the top node's 2x2 block (last two DOFs = w_top, th_top).
+   M(n-1,n-1) = M(n-1,n-1) + TipM
+   M(n-1,n  ) = M(n-1,n  ) + TipS
+   M(n  ,n-1) = M(n  ,n-1) + TipS
+   M(n  ,n  ) = M(n  ,n  ) + TipI
+
+END SUBROUTINE TwrAssembleKM
+!----------------------------------------------------------------------------------------------------------------------------------
 !> This routine is used to define the internal coordinate systems for this particular time step.
 !! It also sets the TeeterAng and TeetAngVel for this time step.
 SUBROUTINE SetCoordSy( t, CoordSys, RtHSdat, BlPitch, p, x, ErrStat, ErrMsg )
