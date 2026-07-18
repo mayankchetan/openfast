@@ -142,6 +142,58 @@ evidence. This is a new, independent finding from the 2026-07-17/07-18
 damping-calibration diagnosis and needs its own design-level triage before
 `TwFAModes/TwSSModes >= 3` can be considered supported.
 
+## Root cause of the open `TwFAModes/TwSSModes>=3` NaN + PH/PM generalization (fix-round 3, 2026-07-18)
+
+The runtime NaN instability left open at the end of fix-round 2 (previous
+section) is now root-caused and fixed. `Init_DOFparameters` builds two
+partial-velocity DOF-membership arrays, `p%PH` (hub) and `p%PM` (per-blade),
+that drive every hub/blade partial-velocity and partial-angular-velocity
+accumulation in `RtHS`. Both were still a **hardcoded, fixed-size literal
+list** containing only `DOF_TFA(1), DOF_TSS(1), DOF_TFA(2), DOF_TSS(2)`,
+independent of `p%NTwFAModes`/`p%NTwSSModes`. Whenever a direction requested
+a 3rd (or higher) tower mode, that mode's DOF was fully wired into `p%KTFA`/
+`p%MTFA`/`p%CTFA`/`AxRedTFA` (all of which correctly loop
+`DO I = 1,p%NTwFAModes`) but **silently absent** from `p%PH`/`p%PM` — a DOF
+that applies generalized force to the rest of the multibody system without
+receiving the matching partial-velocity/virtual-work pairing. That breaks
+the internal consistency of the Kane formulation and is the mechanism behind
+the previously-reported NaN divergence (monotonic unforced exponential
+growth from machine-noise amplitude, present with zero aero/servo forcing,
+independent of damping/IC/timestep/axial-shortening — see
+`.superpowers/sdd/nan-rootcause-report.md` for the full falsified-hypotheses
+table). AxRed (the fix-round-2 leading suspect) was directly tested by
+zeroing it entirely and re-running: the instability persisted, only shifting
+onset time slightly, ruling it out as the primary cause.
+
+**Fix**: `Init_DOFparameters`'s `p%PH`/`p%PM` constructors now append
+`p%DOF_TFA(I)`/`p%DOF_TSS(I)` for every mode `I` from 3 up to
+`p%NTwFAModes`/`p%NTwSSModes` after the existing fixed prefix (same pattern
+`SetTowerDOFMap` already uses to generalize `p%DOF_TFA`/`p%DOF_TSS` itself).
+`p%NPH`/`p%NPM` grow by `nExtraTwr = MAX(NTwFAModes-2,0) + MAX(NTwSSModes-2,0)`,
+which is identically `0` on the legacy path (`NTwFAModes=NTwSSModes=2` always,
+per the guard in `Init_DOFparameters`) — so the legacy array sizes, contents,
+and element order are byte-identical to pre-fix-round-3, and the `a1-golden`
+13-case gate stays bit-exact. All consumers of `p%PH`/`p%PM` (`RtHS`'s
+`PLinVelEQ`/`PLinVelEC`/`PLinVelES`/`PAngVelEH`-rooted loops) already index
+generically via `DO I = 1,p%NPH`/`p%NPM` and `p%PH(I)`/`p%PM(K,I)` — no
+positional consumer assumes a specific size or element order, confirmed by
+a full-file grep. With the fix, `5MW_modal_fa3_noaero`, `5MW_modal_ss3_noaero`,
+and full `5MW_modal_noaero`/`5MW_modal` (3+3 tower modes) all run cleanly to
+`TMax=60s` with zero NaN.
+
+**Correction to an earlier claim.** Fix-round 2's `task-5-report.md` item 2
+states "PH/PM order at 2+2 equals legacy exactly: verified" and this was
+read by later sessions as covering `p%PH`/`p%PM` membership generally. That
+verification was real but scoped to a *different* array:
+`SetTowerDOFMap`'s `p%DOF_TFA`/`p%DOF_TSS` index-mapping (which physical DOF
+slot each mode occupies), not `Init_DOFparameters`'s `p%PH`/`p%PM`
+partial-velocity membership lists documented here — the latter were never
+touched by any Task-5 or fix-round-2 commit prior to this one. The two are
+easy to conflate (both are "PH/PM"-adjacent, both were verified bit-exact at
+2+2) but serve different purposes; only the index-mapping one was actually
+generalized in earlier rounds. See `.superpowers/sdd/nan-rootcause-report.md`
+for the full diagnosis.
+
 ## Changelog
 
 - **2026-07-18** (`f/twr-modal`, Task 5): added `TwrShapeMod=modal` internal
@@ -159,3 +211,13 @@ damping-calibration diagnosis and needs its own design-level triage before
   order. See "Enriched calibration metric..." above. Runtime NaN instability
   at `TwFAModes/TwSSModes>=3` remains open (independent root cause, not a
   damping-calibration defect) — see that section for evidence.
+- **2026-07-18** (fix-round 3): root-caused and fixed the `TwFAModes/
+  TwSSModes>=3` runtime NaN — `Init_DOFparameters`'s `p%PH`/`p%PM`
+  partial-velocity membership constructors were hardcoded to modes 1-2 only,
+  independent of `p%NTwFAModes`/`p%NTwSSModes`; generalized to append modes
+  3..N on the modal path (`nExtraTwr`, additive, `0` on the legacy path — gate
+  stays bit-exact). Also corrects fix-round-2's "item 2 PH/PM verified"
+  claim's scope (that verification covered `SetTowerDOFMap`'s DOF-index
+  mapping, not this constructor). See "Root cause of the open
+  `TwFAModes/TwSSModes>=3` NaN..." above and
+  `.superpowers/sdd/nan-rootcause-report.md`.

@@ -2230,6 +2230,9 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
       ! Local variables
    INTEGER(IntKi)                             :: I              ! Loop counter (for tower modes)
    INTEGER(IntKi)                             :: K              ! Loop counter (for blades)
+   INTEGER(IntKi)                             :: nExtraTwr      ! fix-round 3: # of mode-3+ tower DOFs to append to p%PH/p%PM (0 on the legacy path)
+   INTEGER(IntKi)                             :: idxPH          ! fix-round 3: next open p%PH slot when appending mode-3+ tower DOFs
+   INTEGER(IntKi)                             :: idxPM          ! fix-round 3: next open p%PM(K,:) slot when appending mode-3+ tower DOFs
    LOGICAL, ALLOCATABLE                       :: TwFADOF(:)     ! Local repack of TwFADOF1/TwFADOF2 (legacy) or all-enabled (modal), size p%NTwFAModes
    LOGICAL, ALLOCATABLE                       :: TwSSDOF(:)     ! Local repack of TwSSDOF1/TwSSDOF2 (legacy) or all-enabled (modal), size p%NTwSSModes
 
@@ -2410,12 +2413,21 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
 
 
 
+   ! fix-round 3: p%PH/p%PM must include ALL active tower DOFs (see header comment
+   ! above -- "we must include ALL of the appropriate DOF indices"), not just modes
+   ! 1-2. nExtraTwr is identically 0 whenever NTwFAModes<=2 .AND. NTwSSModes<=2 (the
+   ! legacy path always satisfies this, per the guard above), so the base literal
+   ! lists and sizes below are byte-identical to the pre-fix-round-3 legacy behavior;
+   ! only the modal path (p%TwrShapeMod==1) with a 3rd+ requested mode in either
+   ! direction gains the extra elements appended after the existing fixed prefix.
+   nExtraTwr = MAX(p%NTwFAModes-2,0) + MAX(p%NTwSSModes-2,0)
+
    IF ( p%NumBl == 2 )  THEN ! 2-blader
-      p%NPH = 12
-      p%NPM = 16
+      p%NPH = 12 + nExtraTwr
+      p%NPM = 16 + nExtraTwr
    ELSE                    ! 3-blader
-      p%NPH = 11
-      p%NPM = 15
+      p%NPH = 11 + nExtraTwr
+      p%NPM = 15 + nExtraTwr
    ENDIF
 
    ALLOCATE ( p%PH(p%NPH),  p%PM(p%NumBl,p%NPM), STAT=ErrStat )
@@ -2428,16 +2440,42 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
 
    IF ( p%NumBl == 2 )  THEN ! 2-blader (add p%DOF_Teet to the arrays)
       p%PH(12) = p%DOF_Teet
+      idxPH = 12
       DO K = 1,p%NumBl ! Loop through all blades
-         p%PM(K,:) = (/ DOF_R, DOF_P, DOF_Y, p%DOF_TFA(1), p%DOF_TSS(1), p%DOF_TFA(2), p%DOF_TSS(2), p%DOF_Yaw, p%DOF_RFrl, p%DOF_GeAz, p%DOF_DrTr, &
+         p%PM(K,1:16) = (/ DOF_R, DOF_P, DOF_Y, p%DOF_TFA(1), p%DOF_TSS(1), p%DOF_TFA(2), p%DOF_TSS(2), p%DOF_Yaw, p%DOF_RFrl, p%DOF_GeAz, p%DOF_DrTr, &
                         p%DOF_Teet,  p%DOF_BP(K) , p%DOF_BF(K,1) , p%DOF_BE(K,1)    , p%DOF_BF(K,2)          /)
       ENDDO
    ELSE  ! 3-blader
+      idxPH = 11
       DO K = 1,p%NumBl ! Loop through all blades
-         p%PM(K,:) = (/ DOF_R, DOF_P, DOF_Y, p%DOF_TFA(1), p%DOF_TSS(1), p%DOF_TFA(2), p%DOF_TSS(2), p%DOF_Yaw, p%DOF_RFrl, p%DOF_GeAz, p%DOF_DrTr, &
+         p%PM(K,1:15) = (/ DOF_R, DOF_P, DOF_Y, p%DOF_TFA(1), p%DOF_TSS(1), p%DOF_TFA(2), p%DOF_TSS(2), p%DOF_Yaw, p%DOF_RFrl, p%DOF_GeAz, p%DOF_DrTr, &
                                    p%DOF_BP(K) , p%DOF_BF(K,1) , p%DOF_BE(K,1)    , p%DOF_BF(K,2)         /)
       ENDDO
    ENDIF
+
+   IF ( nExtraTwr > 0 ) THEN   ! fix-round 3: modal-path mode-3+ tower DOFs
+      DO I = 3, p%NTwFAModes
+         idxPH = idxPH + 1
+         p%PH(idxPH) = p%DOF_TFA(I)
+      END DO
+      DO I = 3, p%NTwSSModes
+         idxPH = idxPH + 1
+         p%PH(idxPH) = p%DOF_TSS(I)
+      END DO
+
+      DO K = 1,p%NumBl ! Loop through all blades
+         idxPM = 16
+         IF ( p%NumBl /= 2 ) idxPM = 15
+         DO I = 3, p%NTwFAModes
+            idxPM = idxPM + 1
+            p%PM(K,idxPM) = p%DOF_TFA(I)
+         END DO
+         DO I = 3, p%NTwSSModes
+            idxPM = idxPM + 1
+            p%PM(K,idxPM) = p%DOF_TSS(I)
+         END DO
+      END DO
+   END IF
 
 
    !...............................................................................................................................
