@@ -2973,6 +2973,23 @@ SUBROUTINE SetOtherParameters( p, InputFileData, ErrStat, ErrMsg )
 
    CALL Coeff(p, InputFileData, ErrStat, ErrMsg)
    IF ( ErrStat /= ErrID_None ) RETURN
+
+      ! --- Temporary call site for TwrTipInertia's Task-4 Step-2 numeric
+      !     cross-check (deleted with the SelfTest flag once Task 5 wires the
+      !     real call site). p%BldMass is valid here (just set by Coeff, per
+      !     TwrTipInertia's documented precondition). ---
+   BLOCK
+      LOGICAL, PARAMETER :: TipInertiaSelfTest = .FALSE.
+      REAL(R8Ki)          :: TipM4, TipS4, TipIfa4, TipIss4
+      INTEGER(IntKi)       :: ErrStat4
+      CHARACTER(ErrMsgLen) :: ErrMsg4
+      IF (TipInertiaSelfTest) THEN
+         CALL TwrTipInertia( p, InputFileData, 'FA', TipM4, TipS4, TipIfa4, ErrStat4, ErrMsg4 )
+         CALL TwrTipInertia( p, InputFileData, 'SS', TipM4, TipS4, TipIss4, ErrStat4, ErrMsg4 )
+         WRITE(*,*) 'TwrTipInertia SelfTest (5-MW deck): TipM=', TipM4, ' TipS=', TipS4, &
+                     ' TipI_FA=', TipIfa4, ' TipI_SS=', TipIss4
+      END IF
+   END BLOCK
 END SUBROUTINE SetOtherParameters
 
 
@@ -6310,6 +6327,148 @@ SUBROUTINE TwrAssembleKM( p, StiffDir, TipM, TipS, TipI, K, M, ErrStat, ErrMsg )
    M(n  ,n  ) = M(n  ,n  ) + TipI
 
 END SUBROUTINE TwrAssembleKM
+!----------------------------------------------------------------------------------------------------------------------------------
+!> Assembles the RNA (yaw bearing + nacelle + hub/rotor) tip mass/inertia
+!! consumed by TwrAssembleKM (TipM, TipS, TipI). Lumps three point masses at
+!! the tower top (yaw bearing, at the origin), nacelle CM, and hub/rotor CM,
+!! plus a rotor "thin-disk" rotary inertia about the shaft that captures the
+!! blades' own distributed inertia (not representable as a single point mass).
+!! Formulas and geometry citations are transcribed from the Task-4 brief and
+!! from proto/src/towerproto/ebref.py `tip_inertia_5mw`/`hub_position` (the
+!! numeric oracle this routine is cross-checked against, Task 4 Step 2).
+!!
+!! PRECONDITION: requires p%BldMass(:) already computed (Coeff ordering) --
+!! this routine is not yet wired into a real call site (Task 5 does that,
+!! after Coeff runs); today it is exercised only from this routine's own
+!! SelfTest block below.
+!!
+!! Height/offset origin = tower top (yaw bearing), z positive up, x positive
+!! downwind:
+!!   - Yaw-bearing point mass sits at the origin (z=0) -- InputFileData%YawBrMass
+!!     is not given its own CM offset anywhere in ED's main-file geometry.
+!!   - Nacelle CM offset (NacCMxn, NacCMyn, NacCMzn) from the tower top is the
+!!     literal InputFileData field triple (ElastoDyn.f90:3584-3586,
+!!     `p%NacCMxn = InputFileData%NacCMxn` etc. -- same numeric definition).
+!!   - Hub/rotor CM (x_hub, z_hub) relative to the tower top:
+!!       z_hub = Twr2Shft + OverHang*SShftTilt, cited to
+!!         ElastoDyn.f90:3549 `p%HubHt = p%TowerHt + InputFileData%Twr2Shft
+!!         + p%OverHang*p%SShftTilt` (subtract the TowerHt term to reference
+!!         the tower top instead of the ground).
+!!       x_hub = OverHang*CShftTilt, cited to the OverHang*c1 decomposition:
+!!         ElastoDyn.f90:6484 `CoordSys%c1 = CShftSkew*CShftTilt*rf1 +
+!!         SShftTilt*rf2 - SShftSkew*CShftTilt*rf3` (rf1 = downwind, rf2 =
+!!         vertical tower-top axes; ShftSkew = 0 for this deck so
+!!         CShftSkew=1, SShftSkew=0, leaving c1 = CShftTilt*rf1 + SShftTilt*rf2)
+!!         and ElastoDyn.f90:7020 `RtHSdat%rVP = ... + p%OverHang*CoordSys%c1`
+!!         (OverHang is added along c1, i.e. OverHang*CShftTilt downwind and
+!!         OverHang*SShftTilt vertical -- the vertical part is already folded
+!!         into the HubHt formula above).
+!!
+!! Documented approximations (Task-4 brief, verbatim):
+!!   - intrinsic nacelle pitch/roll inertia is not an ED input -> omitted.
+!!   - rotor treated as an azimuth-averaged disk (hub+blades lumped as one
+!!     point mass at the hub location; the blades' own flapwise/edgewise
+!!     distributed inertia about the shaft enters only via I_rotor_diam).
+!!   - NacYIner participates only in the (A2) torsion solve (not used here).
+SUBROUTINE TwrTipInertia( p, InputFileData, Dir, TipM, TipS, TipI, ErrStat, ErrMsg )
+   TYPE(ED_ParameterType), INTENT(IN)  :: p              !< Parameters (uses NumBl, BldMass, HubRad, RNodes, BElmntMass, OverHang, CShftTilt, SShftTilt, NacCMxn/yn/zn, HubMass, NacMass, YawBrMass)
+   TYPE(ED_InputFile),     INTENT(IN)  :: InputFileData  !< Data stored in the module's input file (uses Twr2Shft; other RNA fields also read from here per the brief, mirroring the identical p% copies)
+   CHARACTER(*),            INTENT(IN)  :: Dir            !< 'FA' or 'SS' -- selects which lateral offset (x for FA, y for SS) enters TipI
+   REAL(R8Ki),              INTENT(OUT) :: TipM           !< Tip mass [kg]
+   REAL(R8Ki),              INTENT(OUT) :: TipS           !< Tip static moment, sum(m_i*z_i) [kg m]
+   REAL(R8Ki),              INTENT(OUT) :: TipI           !< Tip rotary inertia about the tower-top node [kg m^2]
+   INTEGER(IntKi),          INTENT(OUT) :: ErrStat        !< Error status of the operation
+   CHARACTER(*),            INTENT(OUT) :: ErrMsg         !< Error message if ErrStat /= ErrID_None
+
+   REAL(R8Ki) :: x_hub, z_hub          ! Hub/rotor CM offset from the tower top [m]
+   REAL(R8Ki) :: m_hub_rotor           ! Hub + blades lumped point mass [kg]
+   REAL(R8Ki) :: yBrM, nacM, hubM      ! R8Ki-promoted copies of the three RNA point masses
+   REAL(R8Ki) :: i_rotor_axial         ! NumBl * blade-integral of BMassDen(r)*r^2 about the shaft [kg m^2]
+   REAL(R8Ki) :: i_rotor_diam          ! Azimuth-averaged thin-disk approximation, i_rotor_axial/2 [kg m^2]
+   REAL(R8Ki) :: lat_hub               ! Lateral (y) offset of the hub CM -- always 0 (no yaw/skew lateral offset in ED's geometry)
+   INTEGER(IntKi) :: K, J
+   CHARACTER(*), PARAMETER :: RoutineName = 'TwrTipInertia'
+
+   ErrStat = ErrID_None
+   ErrMsg  = ''
+
+   IF ( Dir /= 'FA' .AND. Dir /= 'SS' ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwrTipInertia: Dir must be ''FA'' or ''SS''.', ErrStat, ErrMsg, RoutineName )
+      RETURN
+   END IF
+
+      ! --- Hub/rotor CM geometry (tower-top origin) -- see header citations. ---
+   x_hub = REAL(p%OverHang,R8Ki) * p%CShftTilt
+   z_hub = REAL(InputFileData%Twr2Shft,R8Ki) + REAL(p%OverHang,R8Ki) * p%SShftTilt
+   lat_hub = 0.0_R8Ki
+
+      ! --- RNA point masses. TipM = YawBrMass + NacMass + HubMass + NumBl*BldMass
+      !     (brief formula); summed per-blade below so unequal blade masses,
+      !     were they ever to occur, are handled exactly -- for the 5-MW deck
+      !     (identical blades) this reduces to NumBl*BldMass(1) exactly. ---
+   yBrM = REAL(InputFileData%YawBrMass,R8Ki)
+   nacM = REAL(InputFileData%NacMass,R8Ki)
+   hubM = REAL(InputFileData%HubMass,R8Ki)
+
+   m_hub_rotor = hubM
+   DO K = 1,p%NumBl
+      m_hub_rotor = m_hub_rotor + REAL(p%BldMass(K),R8Ki)
+   END DO
+
+   TipM = yBrM + nacM + m_hub_rotor
+
+      ! --- Static moment: sum(m_i*z_i); yaw bearing sits at z=0 so it drops out. ---
+   TipS = nacM*REAL(p%NacCMzn,R8Ki) + m_hub_rotor*z_hub
+
+      ! --- Rotor "thin-disk" rotary inertia about the shaft: NumBl * integral
+      !     of BMassDen(r)*r^2 dr, r measured from the rotor axis (i.e.
+      !     including the HubRad offset). p%RNodes(J) is ALREADY relative to
+      !     the hub (ElastoDyn.f90:2652 `p%RNodes = BladeMeshData(K)%RNodes -
+      !     p%HubRad ... Convert RNodes to be relative to the hub`), so the
+      !     shaft-relative radius is p%HubRad + p%RNodes(J). Uses ED's own
+      !     per-element mass p%BElmntMass(J,K) = p%MassB(K,J)*p%DRNodes(J)
+      !     (ElastoDyn.f90:4854), i.e. the SAME rectangle-rule integration ED
+      !     uses for BldMass/SecondMom (Coeff, ElastoDyn.f90:4859-4861) --
+      !     not the trapezoid rule the Python oracle uses; see the Task-4
+      !     report for the resulting (expected, documented) discretization
+      !     mismatch on I_rotor_axial/TipI. ---
+   i_rotor_axial = 0.0_R8Ki
+   DO K = 1,p%NumBl
+      DO J = 1,p%BldNodes
+         i_rotor_axial = i_rotor_axial + REAL(p%BElmntMass(J,K),R8Ki) &
+                                        * ( REAL(p%HubRad,R8Ki) + REAL(p%RNodes(J),R8Ki) )**2
+      END DO
+   END DO
+   i_rotor_diam = i_rotor_axial / 2.0_R8Ki
+
+      ! --- TipI(FA) uses the downwind (x) hub offset; TipI(SS) uses the
+      !     lateral (y) hub offset (always 0 -- ED's geometry has no lateral
+      !     hub CM offset absent yaw error/skew, which are runtime states,
+      !     not main-file geometry). Nacelle's own x/y offsets participate
+      !     identically for both directions per the brief's point-mass sum. ---
+   IF ( Dir == 'FA' ) THEN
+      TipI = nacM*( REAL(p%NacCMxn,R8Ki)**2 + REAL(p%NacCMzn,R8Ki)**2 ) &
+           + m_hub_rotor*( x_hub**2 + z_hub**2 ) + i_rotor_diam
+   ELSE ! 'SS'
+      TipI = nacM*( REAL(p%NacCMyn,R8Ki)**2 + REAL(p%NacCMzn,R8Ki)**2 ) &
+           + m_hub_rotor*( lat_hub**2 + z_hub**2 ) + i_rotor_diam
+   END IF
+
+      ! --- Temporary unit self-check (Task 4 Step 2; deleted in Task 7). ---
+      ! Prints TipM/TipS/TipI(FA)/TipI(SS) for the 5-MW deck's own p%/InputFileData%
+      ! values (this routine, called twice -- Dir='FA' then Dir='SS' -- from
+      ! the 5MW_Land_DLL_WTurb gate case) so they can be diffed by hand against
+      ! proto/out/ebref-5mw.json's "tip_inertia" block (1e-10 relative, Task-4
+      ! brief Step 2). See the Task-4 report for the recorded comparison.
+   BLOCK
+      LOGICAL, PARAMETER :: SelfTest = .FALSE.   ! per-call print; SetOtherParameters' TipInertiaSelfTest block is the canonical Step-2 print
+      IF (SelfTest) THEN
+         WRITE(*,*) 'TwrTipInertia SelfTest: Dir=', Dir, &
+                     ' TipM=', TipM, ' TipS=', TipS, ' TipI=', TipI
+      END IF
+   END BLOCK
+
+END SUBROUTINE TwrTipInertia
 !----------------------------------------------------------------------------------------------------------------------------------
 !> This routine is used to define the internal coordinate systems for this particular time step.
 !! It also sets the TeeterAng and TeetAngVel for this time step.
