@@ -196,15 +196,27 @@ typedef	^	ED_InputFile	IntKi	NumOuts	-	-	-	"Number of parameters in the output l
 typedef	^	ED_InputFile	CHARACTER(ChanLen)	OutList	{:}	-	-	"List of user-requested output channels"	-
 
 # ..... Tower Input file data ...........................................................................................................
+typedef	^	ED_InputFile	IntKi	TwrShapeMod	-	-	-	"Tower-shape model switch {0: legacy 2-mode polynomial, 1: modal N-mode eigensolve}"	-
+typedef	^	ED_InputFile	IntKi	TwFAModes	-	-	-	"Number of tower fore-aft modes requested (modal path only)"	-
+typedef	^	ED_InputFile	IntKi	TwSSModes	-	-	-	"Number of tower side-to-side modes requested (modal path only)"	-
+typedef	^	ED_InputFile	IntKi	TwTorModes	-	-	-	"Number of tower torsion modes requested (modal path only; parsed now, consumed by A2)"	-
 typedef	^	ED_InputFile	IntKi	NTwInpSt	-	-	-	"Number of tower input stations"	-
 typedef	^	ED_InputFile	ReKi	TwrFADmp	2	-	-	"Tower fore-aft structural damping ratios"	%
 typedef	^	ED_InputFile	ReKi	TwrSSDmp	2	-	-	"Tower side-to-side structural damping ratios"	%
+typedef	^	ED_InputFile	ReKi	TwrFADmpM	{:}	-	-	"Tower fore-aft structural damping ratios, per mode (modal path only)"	%
+typedef	^	ED_InputFile	ReKi	TwrSSDmpM	{:}	-	-	"Tower side-to-side structural damping ratios, per mode (modal path only)"	%
+typedef	^	ED_InputFile	ReKi	TwrTorDmp	{:}	-	-	"Tower torsion structural damping ratios, per mode (modal path only; parsed now, consumed by A2)"	%
 typedef	^	ED_InputFile	ReKi	FAStTunr	2	-	-	"Tower fore-aft modal stiffness tuners"	-
 typedef	^	ED_InputFile	ReKi	SSStTunr	2	-	-	"Tower side-to-side modal stiffness tuners"	-
+typedef	^	ED_InputFile	ReKi	FAStTunrM	{:}	-	-	"Tower fore-aft modal stiffness tuners, per mode (modal path only)"	-
+typedef	^	ED_InputFile	ReKi	SSStTunrM	{:}	-	-	"Tower side-to-side modal stiffness tuners, per mode (modal path only)"	-
+typedef	^	ED_InputFile	ReKi	AdjGJSt	-	-	-	"Factor to adjust tower torsional stiffness (modal path, torsion columns only)"	-
 typedef	^	ED_InputFile	ReKi	HtFract	{:}	-	-	"Fractional height of the flexible portion of tower for a given input station"	-
 typedef	^	ED_InputFile	ReKi	TMassDen	{:}	-	-	"Tower mass density for a given input station"	kg/m
 typedef	^	ED_InputFile	ReKi	TwFAStif	{:}	-	-	"Tower fore-aft stiffness for a given input station"	Nm^2
 typedef	^	ED_InputFile	ReKi	TwSSStif	{:}	-	-	"Tower side-to-side stiffness for a given input station"	Nm^2
+typedef	^	ED_InputFile	ReKi	TwGJStif	{:}	-	-	"Tower torsional stiffness for a given input station (modal path, torsion columns only)"	Nm^2
+typedef	^	ED_InputFile	ReKi	TwTorIner	{:}	-	-	"Tower torsional mass moment of inertia per unit length for a given input station (modal path, torsion columns only)"	kg-m
 typedef	^	ED_InputFile	ReKi	TwFAM1Sh	{:}	-	-	"Tower fore-aft mode-1 shape coefficients"	-
 typedef	^	ED_InputFile	ReKi	TwFAM2Sh	{:}	-	-	"Tower fore-aft mode-2 shape coefficients"	-
 typedef	^	ED_InputFile	ReKi	TwSSM1Sh	{:}	-	-	"Tower side-to-side mode-1 shape coefficients"	-

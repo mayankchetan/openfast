@@ -216,15 +216,27 @@ IMPLICIT NONE
     INTEGER(IntKi) , DIMENSION(1:9)  :: BldGagNd = 0_IntKi      !< Nodes closest to the blade strain gages [-]
     INTEGER(IntKi)  :: NumOuts = 0_IntKi      !< Number of parameters in the output list (number of outputs requested) [-]
     CHARACTER(ChanLen) , DIMENSION(:), ALLOCATABLE  :: OutList      !< List of user-requested output channels [-]
+    INTEGER(IntKi)  :: TwrShapeMod = 0_IntKi      !< Tower-shape model switch {0: legacy 2-mode polynomial, 1: modal N-mode eigensolve} [-]
+    INTEGER(IntKi)  :: TwFAModes = 0_IntKi      !< Number of tower fore-aft modes requested (modal path only) [-]
+    INTEGER(IntKi)  :: TwSSModes = 0_IntKi      !< Number of tower side-to-side modes requested (modal path only) [-]
+    INTEGER(IntKi)  :: TwTorModes = 0_IntKi      !< Number of tower torsion modes requested (modal path only; parsed now, consumed by A2) [-]
     INTEGER(IntKi)  :: NTwInpSt = 0_IntKi      !< Number of tower input stations [-]
     REAL(ReKi) , DIMENSION(1:2)  :: TwrFADmp = 0.0_ReKi      !< Tower fore-aft structural damping ratios [%]
     REAL(ReKi) , DIMENSION(1:2)  :: TwrSSDmp = 0.0_ReKi      !< Tower side-to-side structural damping ratios [%]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrFADmpM      !< Tower fore-aft structural damping ratios, per mode (modal path only) [%]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrSSDmpM      !< Tower side-to-side structural damping ratios, per mode (modal path only) [%]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrTorDmp      !< Tower torsion structural damping ratios, per mode (modal path only; parsed now, consumed by A2) [%]
     REAL(ReKi) , DIMENSION(1:2)  :: FAStTunr = 0.0_ReKi      !< Tower fore-aft modal stiffness tuners [-]
     REAL(ReKi) , DIMENSION(1:2)  :: SSStTunr = 0.0_ReKi      !< Tower side-to-side modal stiffness tuners [-]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: FAStTunrM      !< Tower fore-aft modal stiffness tuners, per mode (modal path only) [-]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: SSStTunrM      !< Tower side-to-side modal stiffness tuners, per mode (modal path only) [-]
+    REAL(ReKi)  :: AdjGJSt = 0.0_ReKi      !< Factor to adjust tower torsional stiffness (modal path, torsion columns only) [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: HtFract      !< Fractional height of the flexible portion of tower for a given input station [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TMassDen      !< Tower mass density for a given input station [kg/m]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwFAStif      !< Tower fore-aft stiffness for a given input station [Nm^2]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwSSStif      !< Tower side-to-side stiffness for a given input station [Nm^2]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwGJStif      !< Tower torsional stiffness for a given input station (modal path, torsion columns only) [Nm^2]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwTorIner      !< Tower torsional mass moment of inertia per unit length for a given input station (modal path, torsion columns only) [kg-m]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwFAM1Sh      !< Tower fore-aft mode-1 shape coefficients [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwFAM2Sh      !< Tower fore-aft mode-2 shape coefficients [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwSSM1Sh      !< Tower side-to-side mode-1 shape coefficients [-]
@@ -1701,11 +1713,76 @@ subroutine ED_CopyInputFile(SrcInputFileData, DstInputFileData, CtrlCode, ErrSta
       end if
       DstInputFileData%OutList = SrcInputFileData%OutList
    end if
+   DstInputFileData%TwrShapeMod = SrcInputFileData%TwrShapeMod
+   DstInputFileData%TwFAModes = SrcInputFileData%TwFAModes
+   DstInputFileData%TwSSModes = SrcInputFileData%TwSSModes
+   DstInputFileData%TwTorModes = SrcInputFileData%TwTorModes
    DstInputFileData%NTwInpSt = SrcInputFileData%NTwInpSt
    DstInputFileData%TwrFADmp = SrcInputFileData%TwrFADmp
    DstInputFileData%TwrSSDmp = SrcInputFileData%TwrSSDmp
+   if (allocated(SrcInputFileData%TwrFADmpM)) then
+      LB(1:1) = lbound(SrcInputFileData%TwrFADmpM)
+      UB(1:1) = ubound(SrcInputFileData%TwrFADmpM)
+      if (.not. allocated(DstInputFileData%TwrFADmpM)) then
+         allocate(DstInputFileData%TwrFADmpM(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstInputFileData%TwrFADmpM.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstInputFileData%TwrFADmpM = SrcInputFileData%TwrFADmpM
+   end if
+   if (allocated(SrcInputFileData%TwrSSDmpM)) then
+      LB(1:1) = lbound(SrcInputFileData%TwrSSDmpM)
+      UB(1:1) = ubound(SrcInputFileData%TwrSSDmpM)
+      if (.not. allocated(DstInputFileData%TwrSSDmpM)) then
+         allocate(DstInputFileData%TwrSSDmpM(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstInputFileData%TwrSSDmpM.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstInputFileData%TwrSSDmpM = SrcInputFileData%TwrSSDmpM
+   end if
+   if (allocated(SrcInputFileData%TwrTorDmp)) then
+      LB(1:1) = lbound(SrcInputFileData%TwrTorDmp)
+      UB(1:1) = ubound(SrcInputFileData%TwrTorDmp)
+      if (.not. allocated(DstInputFileData%TwrTorDmp)) then
+         allocate(DstInputFileData%TwrTorDmp(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstInputFileData%TwrTorDmp.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstInputFileData%TwrTorDmp = SrcInputFileData%TwrTorDmp
+   end if
    DstInputFileData%FAStTunr = SrcInputFileData%FAStTunr
    DstInputFileData%SSStTunr = SrcInputFileData%SSStTunr
+   if (allocated(SrcInputFileData%FAStTunrM)) then
+      LB(1:1) = lbound(SrcInputFileData%FAStTunrM)
+      UB(1:1) = ubound(SrcInputFileData%FAStTunrM)
+      if (.not. allocated(DstInputFileData%FAStTunrM)) then
+         allocate(DstInputFileData%FAStTunrM(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstInputFileData%FAStTunrM.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstInputFileData%FAStTunrM = SrcInputFileData%FAStTunrM
+   end if
+   if (allocated(SrcInputFileData%SSStTunrM)) then
+      LB(1:1) = lbound(SrcInputFileData%SSStTunrM)
+      UB(1:1) = ubound(SrcInputFileData%SSStTunrM)
+      if (.not. allocated(DstInputFileData%SSStTunrM)) then
+         allocate(DstInputFileData%SSStTunrM(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstInputFileData%SSStTunrM.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstInputFileData%SSStTunrM = SrcInputFileData%SSStTunrM
+   end if
+   DstInputFileData%AdjGJSt = SrcInputFileData%AdjGJSt
    if (allocated(SrcInputFileData%HtFract)) then
       LB(1:1) = lbound(SrcInputFileData%HtFract)
       UB(1:1) = ubound(SrcInputFileData%HtFract)
@@ -1753,6 +1830,30 @@ subroutine ED_CopyInputFile(SrcInputFileData, DstInputFileData, CtrlCode, ErrSta
          end if
       end if
       DstInputFileData%TwSSStif = SrcInputFileData%TwSSStif
+   end if
+   if (allocated(SrcInputFileData%TwGJStif)) then
+      LB(1:1) = lbound(SrcInputFileData%TwGJStif)
+      UB(1:1) = ubound(SrcInputFileData%TwGJStif)
+      if (.not. allocated(DstInputFileData%TwGJStif)) then
+         allocate(DstInputFileData%TwGJStif(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstInputFileData%TwGJStif.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstInputFileData%TwGJStif = SrcInputFileData%TwGJStif
+   end if
+   if (allocated(SrcInputFileData%TwTorIner)) then
+      LB(1:1) = lbound(SrcInputFileData%TwTorIner)
+      UB(1:1) = ubound(SrcInputFileData%TwTorIner)
+      if (.not. allocated(DstInputFileData%TwTorIner)) then
+         allocate(DstInputFileData%TwTorIner(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstInputFileData%TwTorIner.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstInputFileData%TwTorIner = SrcInputFileData%TwTorIner
    end if
    if (allocated(SrcInputFileData%TwFAM1Sh)) then
       LB(1:1) = lbound(SrcInputFileData%TwFAM1Sh)
@@ -1934,6 +2035,21 @@ subroutine ED_DestroyInputFile(InputFileData, ErrStat, ErrMsg)
    if (allocated(InputFileData%OutList)) then
       deallocate(InputFileData%OutList)
    end if
+   if (allocated(InputFileData%TwrFADmpM)) then
+      deallocate(InputFileData%TwrFADmpM)
+   end if
+   if (allocated(InputFileData%TwrSSDmpM)) then
+      deallocate(InputFileData%TwrSSDmpM)
+   end if
+   if (allocated(InputFileData%TwrTorDmp)) then
+      deallocate(InputFileData%TwrTorDmp)
+   end if
+   if (allocated(InputFileData%FAStTunrM)) then
+      deallocate(InputFileData%FAStTunrM)
+   end if
+   if (allocated(InputFileData%SSStTunrM)) then
+      deallocate(InputFileData%SSStTunrM)
+   end if
    if (allocated(InputFileData%HtFract)) then
       deallocate(InputFileData%HtFract)
    end if
@@ -1945,6 +2061,12 @@ subroutine ED_DestroyInputFile(InputFileData, ErrStat, ErrMsg)
    end if
    if (allocated(InputFileData%TwSSStif)) then
       deallocate(InputFileData%TwSSStif)
+   end if
+   if (allocated(InputFileData%TwGJStif)) then
+      deallocate(InputFileData%TwGJStif)
+   end if
+   if (allocated(InputFileData%TwTorIner)) then
+      deallocate(InputFileData%TwTorIner)
    end if
    if (allocated(InputFileData%TwFAM1Sh)) then
       deallocate(InputFileData%TwFAM1Sh)
@@ -2108,15 +2230,27 @@ subroutine ED_PackInputFile(RF, Indata)
    call RegPack(RF, InData%BldGagNd)
    call RegPack(RF, InData%NumOuts)
    call RegPackAlloc(RF, InData%OutList)
+   call RegPack(RF, InData%TwrShapeMod)
+   call RegPack(RF, InData%TwFAModes)
+   call RegPack(RF, InData%TwSSModes)
+   call RegPack(RF, InData%TwTorModes)
    call RegPack(RF, InData%NTwInpSt)
    call RegPack(RF, InData%TwrFADmp)
    call RegPack(RF, InData%TwrSSDmp)
+   call RegPackAlloc(RF, InData%TwrFADmpM)
+   call RegPackAlloc(RF, InData%TwrSSDmpM)
+   call RegPackAlloc(RF, InData%TwrTorDmp)
    call RegPack(RF, InData%FAStTunr)
    call RegPack(RF, InData%SSStTunr)
+   call RegPackAlloc(RF, InData%FAStTunrM)
+   call RegPackAlloc(RF, InData%SSStTunrM)
+   call RegPack(RF, InData%AdjGJSt)
    call RegPackAlloc(RF, InData%HtFract)
    call RegPackAlloc(RF, InData%TMassDen)
    call RegPackAlloc(RF, InData%TwFAStif)
    call RegPackAlloc(RF, InData%TwSSStif)
+   call RegPackAlloc(RF, InData%TwGJStif)
+   call RegPackAlloc(RF, InData%TwTorIner)
    call RegPackAlloc(RF, InData%TwFAM1Sh)
    call RegPackAlloc(RF, InData%TwFAM2Sh)
    call RegPackAlloc(RF, InData%TwSSM1Sh)
@@ -2323,15 +2457,27 @@ subroutine ED_UnPackInputFile(RF, OutData)
    call RegUnpack(RF, OutData%BldGagNd); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%NumOuts); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%OutList); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TwrShapeMod); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TwFAModes); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TwSSModes); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TwTorModes); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%NTwInpSt); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TwrFADmp); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TwrSSDmp); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwrFADmpM); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwrSSDmpM); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwrTorDmp); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%FAStTunr); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%SSStTunr); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%FAStTunrM); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%SSStTunrM); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%AdjGJSt); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%HtFract); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TMassDen); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwFAStif); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwSSStif); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwGJStif); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwTorIner); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwFAM1Sh); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwFAM2Sh); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwSSM1Sh); if (RegCheckErr(RF, RoutineName)) return

@@ -1584,10 +1584,25 @@ SUBROUTINE ED_ValidateInput( InputFileData, BD4Blades, Linearize, MHK, ErrStat, 
       ! validate the tower input data
    CALL ValidateTowerData ( InputFileData, ErrStat2, ErrMsg2 )
       CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
-      
-      
+
+
       ! validate the Output parameters:
   ! CALL ChckOutLst( InputFileData%OutList, p, ErrStat, ErrMsg )
+
+      ! TEMPORARY (A1' Task 2 -> replaced in Task 5): TwrShapeMod=modal parses and
+      ! validates cleanly by this point, but the internal FA/SS eigensolve that
+      ! computes the modal tower shapes (Tasks 3-5) does not exist yet, and Task 2
+      ! is not permitted to touch ElastoDyn.f90 (where that hand-off would live).
+      ! Stop here with a clear, deliberate fatal -- AFTER a clean parse+validate --
+      ! so this task proves the input format works without silently proceeding into
+      ! a physics path that isn't wired up.
+   IF ( InputFileData%TwrShapeMod == 1_IntKi .AND. ErrStat < AbortErrLev ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwrShapeMod=modal parsed OK (NTwInpSt='//TRIM(Num2LStr(InputFileData%NTwInpSt))// &
+                        ', TwFAModes='//TRIM(Num2LStr(InputFileData%TwFAModes))// &
+                        ', TwSSModes='//TRIM(Num2LStr(InputFileData%TwSSModes))// &
+                        ', TwTorModes='//TRIM(Num2LStr(InputFileData%TwTorModes))// &
+                        ') but the modal path is not yet implemented', ErrStat, ErrMsg, RoutineName )
+   END IF
 
 END SUBROUTINE ED_ValidateInput
 !----------------------------------------------------------------------------------------------------------------------------------
@@ -2032,6 +2047,17 @@ SUBROUTINE ReadTowerFile( TwrFile, InputFileData, UnEc, ErrStat, ErrMsg )
    CHARACTER(ErrMsgLen)         :: ErrMsg2                                         ! Temporary Err msg
    CHARACTER(*), PARAMETER      :: RoutineName = 'ReadTowerFile'
 
+      ! Local variables for TwrShapeMod=modal detection/parsing (Task 2, A1' plan):
+
+   CHARACTER(1024)              :: Line                                            ! Raw line buffer used to peek at lines before deciding how to parse them
+   CHARACTER(1024)              :: LineUC                                          ! Upper-cased copy of the full peeked line, for case-insensitive substring checks
+   CHARACTER(1024)              :: Words(10)                                       ! Tokenized words from a peeked line (up to 10; sized to the full line so an un-spaced legacy dash-heading run never overflows a word and triggers a spurious ProgWarn)
+   CHARACTER(1024)              :: WordUC                                          ! Upper-cased copy of a single token, for case-insensitive comparisons
+   INTEGER(IntKi)                :: NumWordsFound                                  ! Number of tokens GetWords found on the peeked line
+   INTEGER(IntKi)                :: iCol                                           ! Loop counter over optional table columns
+   LOGICAL                       :: HasGJ, HasTorIner, HasEAStif                   ! Which optional distributed-property columns were declared in the header
+   INTEGER(IntKi)                :: ColGJ, ColTorIner, ColEAStif                   ! Column index (within the table row) of each optional property, 0 if absent
+
 
    ErrStat  =  ErrID_None
    ErrMsg   =  ""
@@ -2074,12 +2100,41 @@ SUBROUTINE ReadTowerFile( TwrFile, InputFileData, UnEc, ErrStat, ErrMsg )
 
    !  -------------- TOWER PARAMETERS ---------------------------------------------
 
-   CALL ReadCom ( UnIn, TwrFile, 'heading for tower parameters', ErrStat2, ErrMsg2, UnEc )
+      ! Peek the third line with ReadStr instead of ReadCom: on a TwrShapeMod=modal
+      ! file this line is a real input line ("modal   TwrShapeMod   - ...", or
+      ! "0"/"1" in place of "legacy"/"modal"); on a legacy file it is the ordinary
+      ! "heading for tower parameters" comment. Detect which one it is by token
+      ! inspection; when it is not a TwrShapeMod line, its text is simply discarded
+      ! here exactly as the old ReadCom call discarded it, so the legacy path stays
+      ! byte-identical (same READ(UnIn,'(A)') statement, same file-pointer advance).
+   CALL ReadStr ( UnIn, TwrFile, Line, 'heading for tower parameters', 'heading for tower parameters, or the TwrShapeMod switch', ErrStat2, ErrMsg2, UnEc )
       CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
       IF ( ErrStat >= AbortErrLev ) THEN
          CALL Cleanup()
          RETURN
       END IF
+
+   InputFileData%TwrShapeMod = 0_IntKi   ! default: legacy 2-mode polynomial tower file
+
+   CALL GetWords( Line, Words, SIZE(Words), NumWordsFound )
+   IF ( NumWordsFound >= 2 ) THEN
+      WordUC = Words(2)
+      CALL Conv2UC( WordUC )
+      IF ( TRIM(WordUC) == 'TWRSHAPEMOD' ) THEN
+         WordUC = Words(1)
+         CALL Conv2UC( WordUC )
+         IF ( TRIM(WordUC) == 'MODAL' .OR. TRIM(WordUC) == '1' ) THEN
+            InputFileData%TwrShapeMod = 1_IntKi
+         ELSE IF ( TRIM(WordUC) == 'LEGACY' .OR. TRIM(WordUC) == '0' ) THEN
+            InputFileData%TwrShapeMod = 0_IntKi
+         ELSE
+            CALL SetErrStat( ErrID_Fatal, 'Invalid TwrShapeMod value "'//TRIM(Words(1))// &
+                              '" in tower file '//TRIM(TwrFile)//'; must be "legacy"/0 or "modal"/1.', ErrStat, ErrMsg, RoutineName )
+            CALL Cleanup()
+            RETURN
+         END IF
+      END IF
+   END IF
 
 
       ! NTwInpSt - Number of tower input stations.
@@ -2100,6 +2155,8 @@ SUBROUTINE ReadTowerFile( TwrFile, InputFileData, UnEc, ErrStat, ErrMsg )
          RETURN
       END IF
 
+
+   IF ( InputFileData%TwrShapeMod == 0_IntKi ) THEN  ! ---- legacy 2-mode polynomial tower file: exact original read sequence, unchanged ----
 
       ! TwrFADmp - Tower fore-aft structural damping ratios.
 
@@ -2390,6 +2447,392 @@ SUBROUTINE ReadTowerFile( TwrFile, InputFileData, UnEc, ErrStat, ErrMsg )
       END DO ! I
 
    END IF
+
+   ELSE  ! ---- InputFileData%TwrShapeMod == 1: modal N-mode tower file ----
+
+   !  -------------- MODAL TOWER MODE COUNTS ---------------------------------------
+
+      ! TwFAModes - Number of tower fore-aft modes requested.
+   CALL ReadVar ( UnIn, TwrFile, InputFileData%TwFAModes, 'TwFAModes', 'Number of tower fore-aft modes requested', ErrStat2, ErrMsg2, UnEc )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+      ! TwSSModes - Number of tower side-to-side modes requested.
+   CALL ReadVar ( UnIn, TwrFile, InputFileData%TwSSModes, 'TwSSModes', 'Number of tower side-to-side modes requested', ErrStat2, ErrMsg2, UnEc )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+      ! TwTorModes - Number of tower torsion modes requested (parsed now, consumed by A2).
+   CALL ReadVar ( UnIn, TwrFile, InputFileData%TwTorModes, 'TwTorModes', 'Number of tower torsion modes requested', ErrStat2, ErrMsg2, UnEc )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+      ! Guard against negative counts before allocating (full range/consistency
+      ! validation happens in ValidateTowerData).
+   IF ( InputFileData%TwFAModes < 0_IntKi .OR. InputFileData%TwSSModes < 0_IntKi .OR. InputFileData%TwTorModes < 0_IntKi ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwFAModes, TwSSModes, and TwTorModes must each be greater than or equal to zero.', ErrStat, ErrMsg, RoutineName )
+      CALL Cleanup()
+      RETURN
+   END IF
+
+      ! Allocate the per-mode damping/tuner arrays now that the mode counts are known.
+   CALL AllocAry( InputFileData%TwrFADmpM, InputFileData%TwFAModes, 'TwrFADmpM', ErrStat2, ErrMsg2 )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+   CALL AllocAry( InputFileData%TwrSSDmpM, InputFileData%TwSSModes, 'TwrSSDmpM', ErrStat2, ErrMsg2 )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+   CALL AllocAry( InputFileData%TwrTorDmp, InputFileData%TwTorModes, 'TwrTorDmp', ErrStat2, ErrMsg2 )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+   CALL AllocAry( InputFileData%FAStTunrM, InputFileData%TwFAModes, 'FAStTunrM', ErrStat2, ErrMsg2 )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+   CALL AllocAry( InputFileData%SSStTunrM, InputFileData%TwSSModes, 'SSStTunrM', ErrStat2, ErrMsg2 )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+
+      ! TwrFADmpM - Tower fore-aft structural damping ratios, per mode.
+   CALL ReadAryLines ( UnIn, TwrFile, InputFileData%TwrFADmpM, InputFileData%TwFAModes, 'TwrFADmpM', &
+                                     'Tower fore-aft structural damping ratios, per mode (%)', ErrStat2, ErrMsg2, UnEc )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+      ! TwrSSDmpM - Tower side-to-side structural damping ratios, per mode.
+   CALL ReadAryLines ( UnIn, TwrFile, InputFileData%TwrSSDmpM, InputFileData%TwSSModes, 'TwrSSDmpM', &
+                                     'Tower side-to-side structural damping ratios, per mode (%)', ErrStat2, ErrMsg2, UnEc )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+      ! TwrTorDmp - Tower torsion structural damping ratios, per mode (read now, consumed by A2).
+   IF ( InputFileData%TwTorModes > 0_IntKi ) THEN
+      CALL ReadAryLines ( UnIn, TwrFile, InputFileData%TwrTorDmp, InputFileData%TwTorModes, 'TwrTorDmp', &
+                                        'Tower torsion structural damping ratios, per mode (%)', ErrStat2, ErrMsg2, UnEc )
+         CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+         IF ( ErrStat >= AbortErrLev ) THEN
+            CALL Cleanup()
+            RETURN
+         END IF
+   END IF
+
+
+   !  -------------- TOWER ADJUSTMENT FACTORS -------------------------------------
+
+      ! Skip the comment line.
+   CALL ReadCom ( UnIn, TwrFile, 'heading for tower adjustment factors', ErrStat2, ErrMsg2, UnEc  )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+      ! FAStTunrM - Tower fore-aft modal stiffness tuners, per mode.
+   CALL ReadAryLines ( UnIn, TwrFile, InputFileData%FAStTunrM, InputFileData%TwFAModes, 'FAStTunrM', &
+                                     'Tower fore-aft modal stiffness tuners, per mode (-)', ErrStat2, ErrMsg2, UnEc )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+      ! SSStTunrM - Tower side-to-side modal stiffness tuners, per mode.
+   CALL ReadAryLines ( UnIn, TwrFile, InputFileData%SSStTunrM, InputFileData%TwSSModes, 'SSStTunrM', &
+                                     'Tower side-to-side modal stiffness tuners, per mode (-)', ErrStat2, ErrMsg2, UnEc )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+      ! AdjTwMa - Factor to adjust tower mass density.
+   CALL ReadVar ( UnIn, TwrFile, AdjTwMa, 'AdjTwMa', 'Factor to adjust tower mass density (-)', ErrStat2, ErrMsg2, UnEc )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+      ! AdjFASt - Factor to adjust tower fore-aft stiffness.
+   CALL ReadVar ( UnIn, TwrFile, AdjFASt, 'AdjFASt', 'Factor to adjust tower fore-aft stiffness (-)', ErrStat2, ErrMsg2, UnEc  )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+      ! AdjSSSt - Factor to adjust tower side-to-side stiffness.
+   CALL ReadVar ( UnIn, TwrFile, AdjSSSt, 'AdjSSSt', 'Factor to adjust tower side-to-side stiffness (-)', ErrStat2, ErrMsg2, UnEc  )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+         ! Check the locally-defined adjustment factors: AdjTwMa, AdjFASt, AdjSSSt
+   IF ( AdjTwMa <= 0.0_ReKi ) THEN
+      CALL SetErrStat( ErrID_Warn, 'AdjTwMa must be greater than zero.', ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+   END IF
+
+   IF ( AdjFASt <= 0.0_ReKi ) THEN
+      CALL SetErrStat( ErrID_Warn, 'AdjFASt must be greater than zero.', ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+   END IF
+
+   IF ( AdjSSSt <= 0.0_ReKi ) THEN
+      CALL SetErrStat( ErrID_Warn, 'AdjSSSt must be greater than zero.', ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+   END IF
+
+      ! AdjGJSt - Factor to adjust tower torsional stiffness. Only present in the file
+      ! when torsion modes are requested: TwTorModes > 0 is what "declares" the GJ
+      ! column at this point in the file (the header-name confirmation of the
+      ! TwGJStif/TwTorIner columns themselves happens below, at the distributed-
+      ! property table, since the table header hasn't been read yet).
+   InputFileData%AdjGJSt = 1.0_ReKi   ! default: no scaling when torsion columns are absent
+   IF ( InputFileData%TwTorModes > 0_IntKi ) THEN
+      CALL ReadVar ( UnIn, TwrFile, InputFileData%AdjGJSt, 'AdjGJSt', 'Factor to adjust tower torsional stiffness (-)', ErrStat2, ErrMsg2, UnEc  )
+         CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+         IF ( ErrStat >= AbortErrLev ) THEN
+            CALL Cleanup()
+            RETURN
+         END IF
+
+      IF ( InputFileData%AdjGJSt <= 0.0_ReKi ) THEN
+         CALL SetErrStat( ErrID_Warn, 'AdjGJSt must be greater than zero.', ErrStat, ErrMsg, RoutineName )
+         IF ( ErrStat >= AbortErrLev ) THEN
+            CALL Cleanup()
+            RETURN
+         END IF
+      END IF
+   END IF
+
+
+   !  -------------- DISTRIBUTED TOWER PROPERTIES ---------------------------------
+
+      ! Skip the comment line.
+   CALL ReadCom ( UnIn, TwrFile, 'heading for distributed tower parameters', ErrStat2, ErrMsg2, UnEc  )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+      ! Peek the names line to detect which optional columns (TwGJStif, TwTorIner,
+      ! TwEAStif) are present, beyond the classic 4 (HtFract, TMassDen, TwFAStif, TwSSStif).
+   CALL ReadStr ( UnIn, TwrFile, Line, 'distributed-tower-parameter names', 'distributed-tower-parameter names', ErrStat2, ErrMsg2, UnEc  )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+   CALL GetWords( Line, Words, SIZE(Words), NumWordsFound )
+   IF ( NumWordsFound < 4 ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwrShapeMod=modal distributed tower parameter table must have at least 4 columns '// &
+                        '(HtFract, TMassDen, TwFAStif, TwSSStif); found '//TRIM(Num2LStr(NumWordsFound))//' in "'//TRIM(Line)//'".', &
+                        ErrStat, ErrMsg, RoutineName )
+      CALL Cleanup()
+      RETURN
+   END IF
+
+   NInputCols = NumWordsFound
+   HasGJ      = .FALSE.
+   HasTorIner = .FALSE.
+   HasEAStif  = .FALSE.
+   ColGJ      = 0
+   ColTorIner = 0
+   ColEAStif  = 0
+
+   DO iCol = 5, NumWordsFound
+      WordUC = Words(iCol)
+      CALL Conv2UC( WordUC )
+      SELECT CASE ( TRIM(WordUC) )
+      CASE ( 'TWGJSTIF' )
+         HasGJ = .TRUE.
+         ColGJ = iCol
+      CASE ( 'TWTORINER' )
+         HasTorIner = .TRUE.
+         ColTorIner = iCol
+      CASE ( 'TWEASTIF' )
+         HasEAStif = .TRUE.
+         ColEAStif = iCol
+      CASE DEFAULT
+         CALL SetErrStat( ErrID_Fatal, 'Unrecognized tower distributed-property column header "'//TRIM(Words(iCol))// &
+                           '" in a TwrShapeMod=modal tower file; expected TwGJStif, TwTorIner, or TwEAStif.', &
+                           ErrStat, ErrMsg, RoutineName )
+         CALL Cleanup()
+         RETURN
+      END SELECT
+   END DO
+
+   IF ( HasGJ ) THEN
+      CALL AllocAry( InputFileData%TwGJStif, InputFileData%NTwInpSt, 'TwGJStif', ErrStat2, ErrMsg2 )
+         CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+         IF ( ErrStat >= AbortErrLev ) THEN
+            CALL Cleanup()
+            RETURN
+         END IF
+   END IF
+   IF ( HasTorIner ) THEN
+      CALL AllocAry( InputFileData%TwTorIner, InputFileData%NTwInpSt, 'TwTorIner', ErrStat2, ErrMsg2 )
+         CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+         IF ( ErrStat >= AbortErrLev ) THEN
+            CALL Cleanup()
+            RETURN
+         END IF
+   END IF
+
+      ! Skip the units line.
+   CALL ReadCom ( UnIn, TwrFile, 'distributed-tower-parameter units', ErrStat2, ErrMsg2, UnEc  )
+      CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      IF ( ErrStat >= AbortErrLev ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+
+      ! Read the table.
+
+   DO I=1,InputFileData%NTwInpSt
+
+      CALL ReadAry( UnIn, TwrFile, TmpRAry, NInputCols, 'Line'//TRIM(Num2LStr(I)), 'Tower input station table', &
+                    ErrStat2, ErrMsg2, UnEc )
+         CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+         IF ( ErrStat >= AbortErrLev ) THEN
+            CALL Cleanup()
+            RETURN
+         END IF
+
+      InputFileData%HtFract( I) = TmpRAry(1)
+      InputFileData%TMassDen(I) = TmpRAry(2)*AdjTwMa   ! Apply the correction factors to the elemental data.
+      InputFileData%TwFAStif(I) = TmpRAry(3)*AdjFASt   ! Apply the correction factors to the elemental data.
+      InputFileData%TwSSStif(I) = TmpRAry(4)*AdjSSSt   ! Apply the correction factors to the elemental data.
+      IF ( HasGJ      ) InputFileData%TwGJStif( I) = TmpRAry(ColGJ)*InputFileData%AdjGJSt   ! Apply the correction factor.
+      IF ( HasTorIner ) InputFileData%TwTorIner(I) = TmpRAry(ColTorIner)                    ! No adjustment factor defined for this column.
+      ! TwEAStif (if present) is parsed above (into TmpRAry(ColEAStif)) but reserved/unused.
+
+   END DO ! I
+
+
+   !   -------------- TOWER CONCENTRATED MASSES (Optional; polynomial mode-shape blocks MUST be absent) ----
+   InputFileData%NTwCMass = 0_IntKi  ! Default to no concentrated mass
+
+      ! Peek the next line. On a well-formed modal file this is either the (optional)
+      ! "heading for tower concentrated masses" line or EOF -- never the legacy
+      ! "TOWER FORE-AFT MODE SHAPES" heading, since modal files compute their own
+      ! shapes internally and must not carry the polynomial blocks.
+   CALL ReadStr ( UnIn, TwrFile, Line, 'heading for tower fore-aft mode shapes / tower concentrated masses', &
+                  'heading for tower fore-aft mode shapes (must be absent) or tower concentrated masses (optional)', ErrStat2, ErrMsg2, UnEc )
+      ! Don't set error since this line (and the whole trailing section) is optional
+      IF ( ErrStat2 /= ErrID_None ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+   LineUC = Line
+   CALL Conv2UC( LineUC )
+   IF ( INDEX( LineUC, 'MODE SHAPE' ) > 0 ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwrShapeMod=modal tower files must not contain the legacy tower fore-aft/side-to-side '// &
+                        'mode-shape polynomial blocks (found heading: "'//TRIM(Line)//'"); TwrShapeMod=modal computes its own shapes.', &
+                        ErrStat, ErrMsg, RoutineName )
+      CALL Cleanup()
+      RETURN
+   END IF
+
+      ! NTwCMass - Number of tower concentrated masses.
+
+   CALL ReadVar ( UnIn, TwrFile, InputFileData%NTwCMass, 'NTwCMass', 'Number of tower concentrated masses', ErrStat2, ErrMsg2, UnEc )
+      ! Don't set error since this section is optional
+      IF ( ErrStat2 /= ErrID_None ) THEN
+         CALL Cleanup()
+         RETURN
+      END IF
+
+   IF ( InputFileData%NTwCMass > 0_IntKi ) THEN ! Tower CMass section present. Must have the correct format going forward.
+
+         ! Allocate the input arrays based on this NTwCMass input
+      CALL Alloc_TowerCMassList( InputFileData, ErrStat, ErrMsg )
+         CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+         IF ( ErrStat >= AbortErrLev ) THEN
+            CALL Cleanup()
+            RETURN
+         END IF
+
+      CALL ReadCom ( UnIn, TwrFile, 'Tower concentrated mass parameter names', ErrStat2, ErrMsg2, UnEc  )
+         CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+         IF ( ErrStat >= AbortErrLev ) THEN
+            CALL Cleanup()
+            RETURN
+         END IF
+
+      CALL ReadCom ( UnIn, TwrFile, 'Tower concentrated mass parameter units', ErrStat2, ErrMsg2, UnEc  )
+         CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+         IF ( ErrStat >= AbortErrLev ) THEN
+            CALL Cleanup()
+            RETURN
+         END IF
+
+         ! Read the table.
+
+      DO I=1,InputFileData%NTwCMass
+
+         CALL ReadAry( UnIn, TwrFile, TmpRAry, 2, 'Line'//TRIM(Num2LStr(I)), 'Tower concentrated mass table', &
+                       ErrStat2, ErrMsg2, UnEc )
+            CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+            IF ( ErrStat >= AbortErrLev ) THEN
+               CALL Cleanup()
+               RETURN
+            END IF
+
+         InputFileData%TwCMassHtFract( I) = TmpRAry(1)
+         InputFileData%TwCMass(I)         = TmpRAry(2)
+
+      END DO ! I
+
+   END IF
+
+   END IF   ! InputFileData%TwrShapeMod branch
 
       ! Close the tower file.
    CALL Cleanup()
@@ -3834,6 +4277,12 @@ SUBROUTINE Alloc_TowerInputProperties( InputFileData, ErrStat, ErrMsg )
    IF ( ErrStat /= ErrID_None ) RETURN
 
 
+      ! The legacy polynomial mode-shape coefficient arrays are only used (and only
+      ! read) on the legacy (TwrShapeMod==0) path; on a TwrShapeMod==1 (modal) file
+      ! they stay unallocated (TwrShapeMod=modal computes its own shapes and the
+      ! polynomial blocks are required to be absent from the file).
+   IF ( InputFileData%TwrShapeMod == 0_IntKi ) THEN
+
       ! BJJ: note that these used to be allocated 2:PolyOrd  :
    CALL AllocAry  ( InputFileData%TwFAM1Sh,  PolyOrd-1, 'TwFAM1Sh'  , ErrStat, ErrMsg )
    IF ( ErrStat /= ErrID_None ) RETURN
@@ -3843,6 +4292,8 @@ SUBROUTINE Alloc_TowerInputProperties( InputFileData, ErrStat, ErrMsg )
    IF ( ErrStat /= ErrID_None ) RETURN
    CALL AllocAry  ( InputFileData%TwSSM2Sh,  PolyOrd-1, 'TwSSM2Sh'  , ErrStat, ErrMsg )
    IF ( ErrStat /= ErrID_None ) RETURN
+
+   END IF
 
 
 END SUBROUTINE Alloc_TowerInputProperties
@@ -4039,6 +4490,8 @@ SUBROUTINE ValidateTowerData ( InputFileData, ErrStat, ErrMsg )
    END DO
 
 
+   IF ( InputFileData%TwrShapeMod == 0_IntKi ) THEN  ! ---- legacy 2-mode polynomial tower file ----
+
       ! Check that the tower damping (TwrFADmp) is contained in the range [0, 100]:
 
    IF ( ANY( InputFileData%TwrFADmp < 0.0_ReKi ) .OR. ANY( InputFileData%TwrFADmp > 100.0_ReKi ) ) THEN
@@ -4073,6 +4526,72 @@ SUBROUTINE ValidateTowerData ( InputFileData, ErrStat, ErrMsg )
 
    CALL ValidateModeShapeCoeffs( InputFileData%TwSSM2Sh, 'tower side-to-side mode 2', ErrStat2, ErrMsg2 )
       CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+
+   ELSE  ! ---- InputFileData%TwrShapeMod == 1: modal N-mode tower file ----
+
+      ! Mode counts: each must be non-negative, and bending must request at least one mode.
+
+      IF ( InputFileData%TwFAModes < 0_IntKi ) CALL SetErrStat( ErrID_Fatal, 'TwFAModes must be greater than or equal to zero.', ErrStat, ErrMsg, RoutineName )
+      IF ( InputFileData%TwSSModes < 0_IntKi ) CALL SetErrStat( ErrID_Fatal, 'TwSSModes must be greater than or equal to zero.', ErrStat, ErrMsg, RoutineName )
+      IF ( InputFileData%TwTorModes < 0_IntKi ) CALL SetErrStat( ErrID_Fatal, 'TwTorModes must be greater than or equal to zero.', ErrStat, ErrMsg, RoutineName )
+      IF ( InputFileData%TwFAModes + InputFileData%TwSSModes < 1_IntKi ) THEN
+         CALL SetErrStat( ErrID_Fatal, 'TwFAModes + TwSSModes must be at least 1 for TwrShapeMod=modal.', ErrStat, ErrMsg, RoutineName )
+      END IF
+
+         ! Torsion columns: if any torsion modes are requested, both TwGJStif and
+         ! TwTorIner must have been declared (and thus allocated) in the property table.
+
+      IF ( InputFileData%TwTorModes > 0_IntKi ) THEN
+         IF ( .NOT. ALLOCATED( InputFileData%TwGJStif ) ) THEN
+            CALL SetErrStat( ErrID_Fatal, 'TwTorModes > 0 requires a TwGJStif column in the distributed tower parameter table; it is missing.', ErrStat, ErrMsg, RoutineName )
+         END IF
+         IF ( .NOT. ALLOCATED( InputFileData%TwTorIner ) ) THEN
+            CALL SetErrStat( ErrID_Fatal, 'TwTorModes > 0 requires a TwTorIner column in the distributed tower parameter table; it is missing.', ErrStat, ErrMsg, RoutineName )
+         END IF
+
+         IF ( ALLOCATED( InputFileData%TwGJStif ) .AND. ALLOCATED( InputFileData%TwTorIner ) ) THEN
+            DO I = 1,InputFileData%NTwInpSt
+               IF ( InputFileData%TwGJStif(I) <= 0.0_ReKi ) THEN
+                  CALL SetErrStat( ErrID_Fatal, 'TwGJStif('//TRIM(Num2LStr( I ))//') must be greater than zero.', ErrStat, ErrMsg, RoutineName)
+               END IF
+               IF ( InputFileData%TwTorIner(I) <= 0.0_ReKi ) THEN
+                  CALL SetErrStat( ErrID_Fatal, 'TwTorIner('//TRIM(Num2LStr( I ))//') must be greater than zero.', ErrStat, ErrMsg, RoutineName)
+               END IF
+            END DO
+         END IF
+      END IF
+
+         ! Check that the per-mode tower damping ratios (TwrFADmpM/TwrSSDmpM/TwrTorDmp)
+         ! are contained in the range [0, 100], mirroring the legacy TwrFADmp/TwrSSDmp check:
+
+      IF ( ANY( InputFileData%TwrFADmpM < 0.0_ReKi ) .OR. ANY( InputFileData%TwrFADmpM > 100.0_ReKi ) ) THEN
+         CALL SetErrStat( ErrID_Fatal, 'TwrFADmpM must be between 0 and 100 (inclusive).', ErrStat, ErrMsg, RoutineName)
+      END IF
+
+      IF ( ANY( InputFileData%TwrSSDmpM < 0.0_ReKi ) .OR. ANY( InputFileData%TwrSSDmpM > 100.0_ReKi ) ) THEN
+         CALL SetErrStat( ErrID_Fatal, 'TwrSSDmpM must be between 0 and 100 (inclusive).', ErrStat, ErrMsg, RoutineName)
+      END IF
+
+      IF ( InputFileData%TwTorModes > 0_IntKi ) THEN
+         IF ( ANY( InputFileData%TwrTorDmp < 0.0_ReKi ) .OR. ANY( InputFileData%TwrTorDmp > 100.0_ReKi ) ) THEN
+            CALL SetErrStat( ErrID_Fatal, 'TwrTorDmp must be between 0 and 100 (inclusive).', ErrStat, ErrMsg, RoutineName)
+         END IF
+      END IF
+
+
+         ! Check that the per-mode tower tuners are positive numbers:
+
+      IF ( ANY( InputFileData%FAStTunrM <= 0.0_ReKi )  ) CALL SetErrStat( ErrID_Fatal, 'FAStTunrM must be greater than zero.', ErrStat, ErrMsg, RoutineName )
+      IF ( ANY( InputFileData%SSStTunrM <= 0.0_ReKi )  ) CALL SetErrStat( ErrID_Fatal, 'SSStTunrM must be greater than zero.', ErrStat, ErrMsg, RoutineName )
+
+      IF ( InputFileData%AdjGJSt <= 0.0_ReKi ) CALL SetErrStat( ErrID_Fatal, 'AdjGJSt must be greater than zero.', ErrStat, ErrMsg, RoutineName )
+
+      ! Note: the legacy polynomial mode-shape coefficient arrays (TwFAM1Sh, etc.) are
+      ! unallocated on the modal path (Alloc_TowerInputProperties skips them) and are
+      ! never validated here; ReadTowerFile already made it fatal for a modal file to
+      ! contain those blocks.
+
+   END IF
 
 
       ! Validate list of concentrated masses
