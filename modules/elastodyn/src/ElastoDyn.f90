@@ -3908,8 +3908,20 @@ SUBROUTINE Init_ContStates( x, p, InputFileData, OtherState, ErrStat, ErrMsg  )
       !   is disabled and mode 2 is enabled, assign all displacements to mode 2.
       ! If both modes are disabled, set the displacements to zero.
 
-   TwFADOF = (/ InputFileData%TwFADOF1, InputFileData%TwFADOF2 /)   ! local LOGICAL(2)
-   TwSSDOF = (/ InputFileData%TwSSDOF1, InputFileData%TwSSDOF2 /)
+   ! re-review C1 sweep (additional site, found by the -fcheck=bounds verification
+   ! build): this local TwFADOF/TwSSDOF is sized p%NTwFAModes/p%NTwSSModes (an
+   ! automatic array, declared above), but the legacy 2-element array constructor
+   ! was assigned unconditionally -- an array-bound violation whenever the modal
+   ! path requests a mode count other than 2. Mirror the same TwrShapeMod branch
+   ! already used for this exact pattern in Init_DOFparameters and ED_InitVars
+   ! (item 5: modal path enables all N requested modes; legacy path uses TwFADOF1/2).
+   IF ( p%TwrShapeMod == 1_IntKi ) THEN
+      TwFADOF = .TRUE.
+      TwSSDOF = .TRUE.
+   ELSE
+      TwFADOF = (/ InputFileData%TwFADOF1, InputFileData%TwFADOF2 /)   ! local LOGICAL(2)
+      TwSSDOF = (/ InputFileData%TwSSDOF1, InputFileData%TwSSDOF2 /)
+   END IF
 
    DO I = 1,p%NTwFAModes
       x%QT (p%DOF_TFA(I)) = 0.0
