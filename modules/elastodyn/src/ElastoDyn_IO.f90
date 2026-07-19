@@ -4552,6 +4552,16 @@ SUBROUTINE ValidateTowerData ( InputFileData, ErrStat, ErrMsg )
                            '(MAX(TwFAModes,TwSSModes) > TwrNodes/3); consider increasing TwrNodes.', ErrStat, ErrMsg, RoutineName )
       END IF
 
+         ! Hard correctness bound: the tower FE eigenproblem has nfe = 2*TwrNodes
+         ! DOFs, so requesting more modes than DOFs in either direction indexes
+         ! EigVect/Omega out of bounds in TwrModalShapesDir at init.
+      IF ( InputFileData%TwFAModes > 2_IntKi*InputFileData%TwrNodes .OR. InputFileData%TwSSModes > 2_IntKi*InputFileData%TwrNodes ) THEN
+         CALL SetErrStat( ErrID_Fatal, 'TwFAModes ('//TRIM(Num2LStr(InputFileData%TwFAModes))//') and TwSSModes ('// &
+                           TRIM(Num2LStr(InputFileData%TwSSModes))//') must each be less than or equal to 2*TwrNodes ('// &
+                           TRIM(Num2LStr(2_IntKi*InputFileData%TwrNodes))//'), the number of DOFs in the tower FE eigenproblem.', &
+                           ErrStat, ErrMsg, RoutineName )
+      END IF
+
          ! Torsion columns: if any torsion modes are requested, both TwGJStif and
          ! TwTorIner must have been declared (and thus allocated) in the property table.
 

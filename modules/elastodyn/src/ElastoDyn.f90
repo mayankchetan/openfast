@@ -7230,13 +7230,26 @@ SUBROUTINE TwrModalDampingAndChecks( Dir, N, MFull, KEff, DmpPct, FreqFE, C, Fre
          RETURN
       END IF
       zeta_r = 0.01_R8Ki * REAL(DmpPct(r),R8Ki)
-      relerr = ABS( matchedZeta(r) - zeta_r ) / zeta_r
-      IF ( relerr > 1.0e-6_R8Ki ) THEN
-         CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: item 9 FATAL delivered-zeta gate failed for '//Dir// &
-                           ' mode '//TRIM(Num2LStr(r))//': requested zeta='//TRIM(Num2LStr(REAL(zeta_r,ReKi)))// &
-                           ', delivered zeta='//TRIM(Num2LStr(REAL(matchedZeta(r),ReKi)))//', rel err='// &
-                           TRIM(Num2LStr(REAL(relerr,ReKi)))//' > 1e-6.', ErrStat, ErrMsg, RoutineName )
-         RETURN
+      IF ( zeta_r == 0.0_R8Ki ) THEN
+            ! zeta_r = 0 is a validator-permitted input (0% damping); the relative
+            ! test below is undefined (division by zero) for it, so use an
+            ! absolute comparison on the delivered zeta instead.
+         IF ( ABS( matchedZeta(r) ) > 1.0e-6_R8Ki ) THEN
+            CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: item 9 FATAL delivered-zeta gate failed for '//Dir// &
+                              ' mode '//TRIM(Num2LStr(r))//': requested zeta=0'// &
+                              ', delivered zeta='//TRIM(Num2LStr(REAL(matchedZeta(r),ReKi)))//', abs err='// &
+                              TRIM(Num2LStr(REAL(ABS(matchedZeta(r)),ReKi)))//' > 1e-6.', ErrStat, ErrMsg, RoutineName )
+            RETURN
+         END IF
+      ELSE
+         relerr = ABS( matchedZeta(r) - zeta_r ) / zeta_r
+         IF ( relerr > 1.0e-6_R8Ki ) THEN
+            CALL SetErrStat( ErrID_Fatal, 'TwrModalDampingAndChecks: item 9 FATAL delivered-zeta gate failed for '//Dir// &
+                              ' mode '//TRIM(Num2LStr(r))//': requested zeta='//TRIM(Num2LStr(REAL(zeta_r,ReKi)))// &
+                              ', delivered zeta='//TRIM(Num2LStr(REAL(matchedZeta(r),ReKi)))//', rel err='// &
+                              TRIM(Num2LStr(REAL(relerr,ReKi)))//' > 1e-6.', ErrStat, ErrMsg, RoutineName )
+            RETURN
+         END IF
       END IF
       DelivZeta(r) = REAL(matchedZeta(r),ReKi)
    END DO
