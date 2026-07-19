@@ -7029,6 +7029,19 @@ SUBROUTINE TwrModalDampingAndChecks( Dir, N, MFull, KEff, DmpPct, FreqFE, C, Fre
    ErrStat = ErrID_None
    ErrMsg  = ''
 
+      ! re-review I1/C1-sweep (found by the -fcheck=bounds verification build,
+      ! 5MW_modal_fa1only_noaero fixture: TwFAModes=1, TwSSModes=0): a direction
+      ! with zero requested modes is legal input (ElastoDyn_IO.f90 only requires
+      ! TwFAModes+TwSSModes>=1 overall), but every array here (MFull, KEff, C,
+      ! FreqED, ...) is then 0-sized, and item 8c/9's EigenSolve/LAPACK_DGGEV
+      ! calls are not valid for a 0x0 system (LDA=SIZE(A,1)=0 fails LAPACK's
+      ! LDA>=max(1,N) requirement -- "illegal value in argument -5"). There is
+      ! nothing to cross-check or damp when N=0, so skip entirely.
+   IF ( N <= 0 ) THEN
+      MaxCij = 0.0_ReKi
+      RETURN
+   END IF
+
       ! --- Item 8b (REVISED 2026-07-18): max ED-metric mass cross-correlation
       !     of the ENRICHED MFull -- warn above 0.05, fatal above 0.1. With
       !     the enriched metric matching the FE-solve metric, a large c_ij
