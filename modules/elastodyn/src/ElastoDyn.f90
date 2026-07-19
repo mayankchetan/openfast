@@ -5594,6 +5594,14 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
       CALL TwrTipInertia( p, InputFileData, 'SS', TipMSS, TipSSS, TipISS, ErrStat, ErrMsg )
       IF ( ErrStat >= AbortErrLev ) RETURN
 
+         ! Store the tip-inertia numbers used, for the Task 6 summary table.
+      p%TwrFATipM = REAL(TipMFA,ReKi)
+      p%TwrFATipS = REAL(TipSFA,ReKi)
+      p%TwrFATipI = REAL(TipIFA,ReKi)
+      p%TwrSSTipM = REAL(TipMSS,ReKi)
+      p%TwrSSTipS = REAL(TipSSS,ReKi)
+      p%TwrSSTipI = REAL(TipISS,ReKi)
+
       DO I = 1,p%NTwFAModes
          DO L = 1,p%NTwFAModes
             MTFA(I,L) = MTFA(I,L) + REAL(TipSFA,ReKi)*( p%TwrFASF(I,p%TTopNode,0)*p%TwrFASF(L,p%TTopNode,1) &
@@ -5667,12 +5675,24 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
    IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
       CALL AllocAry( p%TwrFAFreqED, p%NTwFAModes, 'p%TwrFAFreqED', ErrStat, ErrMsg ); IF ( ErrStat >= AbortErrLev ) RETURN
       CALL AllocAry( p%TwrSSFreqED, p%NTwSSModes, 'p%TwrSSFreqED', ErrStat, ErrMsg ); IF ( ErrStat >= AbortErrLev ) RETURN
+      CALL AllocAry( p%TwrFAGenMass, p%NTwFAModes, 'p%TwrFAGenMass', ErrStat, ErrMsg ); IF ( ErrStat >= AbortErrLev ) RETURN
+      CALL AllocAry( p%TwrSSGenMass, p%NTwSSModes, 'p%TwrSSGenMass', ErrStat, ErrMsg ); IF ( ErrStat >= AbortErrLev ) RETURN
+      CALL AllocAry( p%TwrFADelivZeta, p%NTwFAModes, 'p%TwrFADelivZeta', ErrStat, ErrMsg ); IF ( ErrStat >= AbortErrLev ) RETURN
+      CALL AllocAry( p%TwrSSDelivZeta, p%NTwSSModes, 'p%TwrSSDelivZeta', ErrStat, ErrMsg ); IF ( ErrStat >= AbortErrLev ) RETURN
+
+         ! Tip-normalized ED-metric generalized mass (diag of MTFA/MTSS), for the Task 6 summary table.
+      DO I = 1,p%NTwFAModes
+         p%TwrFAGenMass(I) = MTFA(I,I)
+      END DO
+      DO I = 1,p%NTwSSModes
+         p%TwrSSGenMass(I) = MTSS(I,I)
+      END DO
 
       CALL TwrModalDampingAndChecks( 'FA', p%NTwFAModes, MTFA, p%KTFA + KTFAGrav, InputFileData%TwrFADmpM, p%TwrFAFreqFE, &
-                                      p%CTFA, p%TwrFAFreqED, p%TwrFAMaxCij, ErrStat, ErrMsg )
+                                      p%CTFA, p%TwrFAFreqED, p%TwrFAMaxCij, p%TwrFADelivZeta, ErrStat, ErrMsg )
       IF ( ErrStat >= AbortErrLev ) RETURN
       CALL TwrModalDampingAndChecks( 'SS', p%NTwSSModes, MTSS, p%KTSS + KTSSGrav, InputFileData%TwrSSDmpM, p%TwrSSFreqFE, &
-                                      p%CTSS, p%TwrSSFreqED, p%TwrSSMaxCij, ErrStat, ErrMsg )
+                                      p%CTSS, p%TwrSSFreqED, p%TwrSSMaxCij, p%TwrSSDelivZeta, ErrStat, ErrMsg )
       IF ( ErrStat >= AbortErrLev ) RETURN
    ELSE
       DO I = 1,p%NTwFAModes     ! Loop through all tower DOFs in one direction
@@ -7002,7 +7022,7 @@ END SUBROUTINE TwrModalShapesDir
 !!     threshold, is itself fatal.
 !!     Python oracle: proto/src/towerproto/damping_convention.py
 !!     `coupled_damping_matrix` + proto/tests/test_coupled_damping.py.
-SUBROUTINE TwrModalDampingAndChecks( Dir, N, MFull, KEff, DmpPct, FreqFE, C, FreqED, MaxCij, ErrStat, ErrMsg )
+SUBROUTINE TwrModalDampingAndChecks( Dir, N, MFull, KEff, DmpPct, FreqFE, C, FreqED, MaxCij, DelivZeta, ErrStat, ErrMsg )
    CHARACTER(*),   INTENT(IN)    :: Dir           !< 'FA' or 'SS' (for messages only)
    INTEGER(IntKi), INTENT(IN)    :: N             !< Number of retained modes for this direction
    REAL(ReKi),     INTENT(IN)    :: MFull(:,:)    !< Full ED-metric generalized mass matrix (N,N), item 8b
@@ -7012,6 +7032,7 @@ SUBROUTINE TwrModalDampingAndChecks( Dir, N, MFull, KEff, DmpPct, FreqFE, C, Fre
    REAL(ReKi),     INTENT(OUT)   :: C(:,:)        !< Coupled damping matrix (N,N) -> p%CTFA or p%CTSS
    REAL(ReKi),     INTENT(OUT)   :: FreqED(:)     !< item 8c ED-metric coupled frequencies, Hz, size N
    REAL(ReKi),     INTENT(OUT)   :: MaxCij        !< item 8b max cross-correlation
+   REAL(ReKi),     INTENT(OUT)   :: DelivZeta(:)  !< item 9 delivered damping ratio per mode (Task 6 summary table) -> p%TwrFADelivZeta or p%TwrSSDelivZeta
    INTEGER(IntKi), INTENT(OUT)   :: ErrStat
    CHARACTER(*),   INTENT(OUT)   :: ErrMsg
 
@@ -7272,6 +7293,7 @@ SUBROUTINE TwrModalDampingAndChecks( Dir, N, MFull, KEff, DmpPct, FreqFE, C, Fre
                            TRIM(Num2LStr(REAL(relerr,ReKi)))//' > 1e-6.', ErrStat, ErrMsg, RoutineName )
          RETURN
       END IF
+      DelivZeta(r) = REAL(matchedZeta(r),ReKi)
    END DO
 
    DEALLOCATE( M8, K8, EigVect, Omega, C8, Mphi, A, B, ALPHAR, ALPHAI, BETA, VL, VR, WORK, assigned, matchedZeta, phiMSq )
@@ -11375,6 +11397,71 @@ END IF
       WRITE(UnSu,'(I4,3F9.3,F10.3,2ES11.3)')  I, p%HNodesNorm(I), p%HNodes(I), p%DHNodes(I), p%MassT(I), &
                                                    p%StiffTFA(I),  p%StiffTSS(I)
    ENDDO ! I
+
+
+      ! Modal-path tower eigensolve summary (Task 6; TwrShapeMod=modal only).
+      ! Legacy (TwrShapeMod=legacy) decks never enter this block, so their
+      ! summary-file content is byte-identical to before this section existed.
+
+   IF ( p%TwrShapeMod == 1_IntKi ) THEN
+
+      WRITE (UnSu,'(//,A,/)')  'Modal-path tower eigensolve summary (TwrShapeMod=modal):'
+
+      WRITE (UnSu,'(//,2X,A,/)')  'Tip-inertia terms used to enrich the ED-metric mass matrix (TwrTipInertia):'
+      WRITE (UnSu,'(A)')  '  Dir   TipMass(kg)  TipStaticMom(kg-m)  TipRotInertia(kg-m^2)'
+      WRITE (UnSu,'(2X,A,3ES16.6)')  'FA', p%TwrFATipM, p%TwrFATipS, p%TwrFATipI
+      WRITE (UnSu,'(2X,A,3ES16.6)')  'SS', p%TwrSSTipM, p%TwrSSTipS, p%TwrSSTipI
+
+      WRITE (UnSu,'(//,2X,A,/)')  'Fore-aft tower modes -- FE-solve vs. ED-matrix (item 8a/8c) frequencies:'
+      IF ( p%NTwFAModes > 0 ) THEN
+         WRITE (UnSu,'(A)')  '  Mode   FreqFE(Hz)   FreqED(Hz)   GenMass(kg)   MaxCij(-)'
+         DO I = 1,p%NTwFAModes
+            WRITE (UnSu,'(I6,2F13.4,ES14.4,F11.4)')  I, p%TwrFAFreqFE(I), p%TwrFAFreqED(I), p%TwrFAGenMass(I), p%TwrFAMaxCij
+         END DO
+      ELSE
+         WRITE (UnSu,'(2X,A)')  'none requested (TwFAModes=0)'
+      END IF
+
+      WRITE (UnSu,'(//,2X,A,/)')  'Side-to-side tower modes -- FE-solve vs. ED-matrix (item 8a/8c) frequencies:'
+      IF ( p%NTwSSModes > 0 ) THEN
+         WRITE (UnSu,'(A)')  '  Mode   FreqFE(Hz)   FreqED(Hz)   GenMass(kg)   MaxCij(-)'
+         DO I = 1,p%NTwSSModes
+            WRITE (UnSu,'(I6,2F13.4,ES14.4,F11.4)')  I, p%TwrSSFreqFE(I), p%TwrSSFreqED(I), p%TwrSSGenMass(I), p%TwrSSMaxCij
+         END DO
+      ELSE
+         WRITE (UnSu,'(2X,A)')  'none requested (TwSSModes=0)'
+      END IF
+
+         ! Damping calibration block (item 8c/9): coupled ED-matrix frequencies used for
+         ! calibration alongside the legacy no-tip frequencies (p%FreqTFA/p%FreqTSS(:,1),
+         ! the frequency legacy's diagonal damping formula divides by), plus the item-9
+         ! delivered damping ratio per retained mode (the fatal gate verifies this equals
+         ! the requested zeta to 1e-6, so it always prints back the input zeta -- the row
+         ! exists so a .sum reader can see the check ran).
+
+      WRITE (UnSu,'(//,2X,A,/)')  'Damping calibration (item 8c/9): ED-matrix vs. legacy no-tip frequencies, delivered zeta:'
+
+      WRITE (UnSu,'(//,4X,A,/)')  'Fore-aft:'
+      IF ( p%NTwFAModes > 0 ) THEN
+         WRITE (UnSu,'(A)')  '  Mode   FreqED(Hz)   LegacyNoTipFreq(Hz)   DelivZeta(-)'
+         DO I = 1,p%NTwFAModes
+            WRITE (UnSu,'(I6,2F16.4,F15.6)')  I, p%TwrFAFreqED(I), p%FreqTFA(I,1), p%TwrFADelivZeta(I)
+         END DO
+      ELSE
+         WRITE (UnSu,'(4X,A)')  'none requested (TwFAModes=0)'
+      END IF
+
+      WRITE (UnSu,'(//,4X,A,/)')  'Side-to-side:'
+      IF ( p%NTwSSModes > 0 ) THEN
+         WRITE (UnSu,'(A)')  '  Mode   FreqED(Hz)   LegacyNoTipFreq(Hz)   DelivZeta(-)'
+         DO I = 1,p%NTwSSModes
+            WRITE (UnSu,'(I6,2F16.4,F15.6)')  I, p%TwrSSFreqED(I), p%FreqTSS(I,1), p%TwrSSDelivZeta(I)
+         END DO
+      ELSE
+         WRITE (UnSu,'(4X,A)')  'none requested (TwSSModes=0)'
+      END IF
+
+   END IF
 
 
       ! Interpolated blade properties.

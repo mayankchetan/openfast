@@ -4544,6 +4544,14 @@ SUBROUTINE ValidateTowerData ( InputFileData, ErrStat, ErrMsg )
          CALL SetErrStat( ErrID_Fatal, 'TwFAModes + TwSSModes must be at least 1 for TwrShapeMod=modal.', ErrStat, ErrMsg, RoutineName )
       END IF
 
+         ! spec section 4.3.5: mesh-resolution warning -- too few tower nodes to
+         ! resolve the highest requested FE mode shape (integer division as written).
+      IF ( MAX(InputFileData%TwFAModes,InputFileData%TwSSModes) > InputFileData%TwrNodes/3 ) THEN
+         CALL SetErrStat( ErrID_Warn, 'TwrNodes ('//TRIM(Num2LStr(InputFileData%TwrNodes))//') may be too low to resolve '// &
+                           TRIM(Num2LStr(MAX(InputFileData%TwFAModes,InputFileData%TwSSModes)))//' requested tower mode(s) '// &
+                           '(MAX(TwFAModes,TwSSModes) > TwrNodes/3); consider increasing TwrNodes.', ErrStat, ErrMsg, RoutineName )
+      END IF
+
          ! Torsion columns: if any torsion modes are requested, both TwGJStif and
          ! TwTorIner must have been declared (and thus allocated) in the property table.
 

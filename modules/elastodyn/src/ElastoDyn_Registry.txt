@@ -567,6 +567,16 @@ typedef	^	ParameterType	ReKi	TwrFAFreqED	{:}	-	-	"Modal path: downstream ED-metr
 typedef	^	ParameterType	ReKi	TwrSSFreqED	{:}	-	-	"Modal path: downstream ED-metric (full MTSS, KTSS+KTSSGrav) tower natural frequencies, item 8c (Task 6 summary table)"	Hz
 typedef	^	ParameterType	ReKi	TwrFAMaxCij	-	-	-	"Modal path: max ED-metric mass cross-correlation |MTFA(i,j)|/sqrt(MTFA(i,i)*MTFA(j,j)) over i/=j, item 8b (Task 6 summary table)"	-
 typedef	^	ParameterType	ReKi	TwrSSMaxCij	-	-	-	"Modal path: max ED-metric mass cross-correlation |MTSS(i,j)|/sqrt(MTSS(i,i)*MTSS(j,j)) over i/=j, item 8b (Task 6 summary table)"	-
+typedef	^	ParameterType	ReKi	TwrFAGenMass	{:}	-	-	"Modal path: tip-normalized ED-metric generalized fore-aft mass, diag(MTFA), item 8b (Task 6 summary table)"	kg
+typedef	^	ParameterType	ReKi	TwrSSGenMass	{:}	-	-	"Modal path: tip-normalized ED-metric generalized side-to-side mass, diag(MTSS), item 8b (Task 6 summary table)"	kg
+typedef	^	ParameterType	ReKi	TwrFATipM	-	-	-	"Modal path: tip mass used to enrich MTFA, TwrTipInertia (Task 6 summary table)"	kg
+typedef	^	ParameterType	ReKi	TwrFATipS	-	-	-	"Modal path: tip static moment used to enrich MTFA, TwrTipInertia (Task 6 summary table)"	kg m
+typedef	^	ParameterType	ReKi	TwrFATipI	-	-	-	"Modal path: tip rotary inertia used to enrich MTFA, TwrTipInertia (Task 6 summary table)"	kg m^2
+typedef	^	ParameterType	ReKi	TwrSSTipM	-	-	-	"Modal path: tip mass used to enrich MTSS, TwrTipInertia (Task 6 summary table)"	kg
+typedef	^	ParameterType	ReKi	TwrSSTipS	-	-	-	"Modal path: tip static moment used to enrich MTSS, TwrTipInertia (Task 6 summary table)"	kg m
+typedef	^	ParameterType	ReKi	TwrSSTipI	-	-	-	"Modal path: tip rotary inertia used to enrich MTSS, TwrTipInertia (Task 6 summary table)"	kg m^2
+typedef	^	ParameterType	ReKi	TwrFADelivZeta	{:}	-	-	"Modal path: item-9 delivered damping ratio per retained fore-aft mode (state-matrix MAC-paired gate; should equal the requested TwrFADmpM/100 to 1e-6) (Task 6 summary table)"	-
+typedef	^	ParameterType	ReKi	TwrSSDelivZeta	{:}	-	-	"Modal path: item-9 delivered damping ratio per retained side-to-side mode (state-matrix MAC-paired gate; should equal the requested TwrSSDmpM/100 to 1e-6) (Task 6 summary table)"	-
 typedef	^	ParameterType	IntKi	DOF_TFA	{:}	-	-	"DOF indices of tower FA modes"	-
 typedef	^	ParameterType	IntKi	DOF_TSS	{:}	-	-	"DOF indices of tower SS modes"	-
 typedef	^	ParameterType	IntKi	DOF_Yaw	-	-	-	"DOF index for nacelle yaw"	-
