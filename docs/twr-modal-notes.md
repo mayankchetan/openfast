@@ -342,14 +342,29 @@ modal (either mode count) shows a larger-than-anticipated gap (mean delta
 investigate" guidance. The brief's damping-driven discriminator (rerun with
 `TwrFADmpM`/`TwrSSDmpM` scaled by ~0.359, the FA1 f2/f1 ratio, to
 approximate legacy's effectively-lower delivered damping) was run and moved
-the std delta from ~67% to ~59% — a partial, not full, explanation, meaning
+the std delta from ~67% to ~59%. Task 7 review (adjudication B) reconciled
+this quantitatively: at FA mode 1 (`f≈0.322 Hz`, `zeta_modal=1%`,
+`zeta_legacy≈0.359%`), a transient-decay model (`exp(-2*pi*f*zeta*t)` over
+the final-30s window, the applicable model since Gate 2b's wind is steady
+and the window is measuring residual startup-transient ringing rather than
+broadband stochastic response) predicts a std ratio of 1.5-2.2x across
+`t=[30,60]s`; the observed legacy/modal ratios are 2.1-3.0x (2.5-3.0x for
+`TwrBsMyt`, 2.1-2.6x for `YawBrTDxp`), and the damping-discriminator run
+moves both ratios further toward the predicted band (`YawBrTDxp` lands at
+2.14x, almost exactly the model's 2.18x ceiling). That is the right order of
+magnitude, correct sign, and a discriminator response in the predicted
+direction — consistent with expected physics (delivering the true 1%
+damping vs. legacy's effective ~0.36%), not a defect. The residual 15-40%
+excess on `TwrBsMyt` above the model's ceiling is attributed to
 mode-shape/frequency differences between the legacy 2-mode polynomial and
-the internal FE eigensolve are a comparable contributor. Per the brief this
-class of difference ("different shapes AND, by design, different damping")
-is expected and explicitly "not to be chased" as a Task-5 defect; it is
+the internal FE eigensolve, a second, comparable-magnitude effect the
+single-mode analytical model doesn't capture. Per the brief this class of
+difference ("different shapes AND, by design, different damping") is
+expected and explicitly "not to be chased" as a Task-5 defect; it is
 recorded here as a concern for whoever validates the modal path against
-field/reference data, not as a Task 7 blocker. Full numbers in
-`task-7-report.md`.
+field/reference data, not as a Task 7 blocker. Full numbers and the
+reconciliation derivation in `task-7-report.md` and
+`.superpowers/sdd/task-7-review.md` (adjudication B).
 
 **Step 2b N>2 structural coverage** — modal 3+3, `Linearize=True` (one
 azimuth, `t=1s`, `CalcSteady=False`): `.lin` state count is 36 (18 DOF x 2,
@@ -444,7 +459,10 @@ the dual-guard `MAX(NFA,NSS)` loops with `NFA/=NSS`.
   steady-wind 60s) ran; modal-vs-modal mode-count agreement is tight, but
   legacy-vs-modal deltas (std ~53-67%) exceed the brief's illustrative
   <2%/>5% guidance — investigated via the brief's damping-scaling
-  discriminator (partial explanation only). Added N>2 structural coverage
+  discriminator and, in Task 7 review, quantitatively reconciled against a
+  transient-decay model (predicted 1.5-2.2x vs. observed 2.1-3.0x std
+  ratio) as expected physics, not a defect (see Gate 2b section above).
+  Added N>2 structural coverage
   (Step 2b): `.lin` state-ordering assertion at 3+3 (PASS), perturbation-
   factor source verification, and a 3+1 asymmetric run to completion (no
   NaN). Deleted the Task 3 `SelfTest` unit-check block in `TwrAssembleKM`;
