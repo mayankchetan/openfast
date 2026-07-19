@@ -6593,61 +6593,6 @@ SUBROUTINE TwrAssembleKM( p, StiffDir, TipM, TipS, TipI, K, M, ErrStat, ErrMsg )
    INTEGER(IntKi)                :: IDOF(4)
    CHARACTER(*), PARAMETER       :: RoutineName = 'TwrAssembleKM'
 
-      ! --- Temporary unit self-check (Task 3 Step 2; deleted in Task 7). ---
-      ! Uniform cantilever beam: EI = 1e10 N m^2, mu = 500 kg/m, L = 100 m,
-      ! 200 elements (h = 0.5 m), no tip mass/inertia. Verifies mode-1
-      ! frequency against the analytic EB cantilever formula
-      !    f1 = (lambda1^2 / (2*pi)) * sqrt(EI / (mu*L^4)), lambda1 = 1.87510407
-      ! Computed precisely here (Python, double precision):
-      !    EI/(mu*L^4) = 1e10/(500*100^4) = 0.2 ; sqrt(0.2) = 0.4472135955
-      !    lambda1^2 = 3.5160152733 ; f1 = 3.5160152733*0.4472135955/(2*pi)
-      !              = 0.2502567974 Hz
-      ! (Note: the task brief's stated "0.79095 Hz" does not reproduce from
-      ! this formula with these inputs -- 0.2502567974 Hz is this routine's
-      ! own precise evaluation of the cited formula and is what SelfTest
-      ! checks against, per the brief's "compute it precisely yourself".)
-   BLOCK
-      LOGICAL, PARAMETER      :: SelfTest = .FALSE.
-      INTEGER(IntKi), PARAMETER :: nElT = 200
-      REAL(R8Ki),     PARAMETER :: EIt = 1.0e10_R8Ki, muT = 500.0_R8Ki, Lt = 100.0_R8Ki
-      REAL(R8Ki),     PARAMETER :: f1_analytic = 0.2502567974_R8Ki
-      REAL(R8Ki), ALLOCATABLE  :: Kt(:,:), Mt(:,:), EigVectt(:,:), Omegat(:)
-      REAL(R8Ki)                :: ht, f1_num
-      INTEGER(IntKi)             :: JT, iiT, jjT, nT, IDOFt(4)
-      INTEGER(IntKi)             :: ErrStat3
-      CHARACTER(ErrMsgLen)       :: ErrMsg3
-
-      IF (SelfTest) THEN
-         nT = 2*nElT
-         ht = Lt / REAL(nElT,R8Ki)
-         ALLOCATE( Kt(nT,nT), Mt(nT,nT), EigVectt(nT,nT), Omegat(nT) )
-         Kt = 0.0_R8Ki
-         Mt = 0.0_R8Ki
-         DO JT = 1,nElT
-            CALL TwrElemKM_EB( EIt, muT, ht, Ke, Me )
-            IDOFt = (/ 2*JT-3, 2*JT-2, 2*JT-1, 2*JT /)
-            DO jjT = 1,4
-               IF ( IDOFt(jjT) < 1 ) CYCLE
-               DO iiT = 1,4
-                  IF ( IDOFt(iiT) < 1 ) CYCLE
-                  Kt(IDOFt(iiT),IDOFt(jjT)) = Kt(IDOFt(iiT),IDOFt(jjT)) + Ke(iiT,jjT)
-                  Mt(IDOFt(iiT),IDOFt(jjT)) = Mt(IDOFt(iiT),IDOFt(jjT)) + Me(iiT,jjT)
-               END DO
-            END DO
-         END DO
-         CALL EigenSolve( Kt, Mt, nT, .TRUE., EigVectt, Omegat, ErrStat3, ErrMsg3 )
-         IF ( ErrStat3 >= AbortErrLev ) THEN
-            WRITE(*,*) 'TwrAssembleKM SelfTest: EigenSolve FAILED: ', TRIM(ErrMsg3)
-         ELSE
-            f1_num = Omegat(1) / (2.0_R8Ki*PI_D)
-            WRITE(*,*) 'TwrAssembleKM SelfTest: f1_numeric =', f1_num, &
-                        ' f1_analytic =', f1_analytic, &
-                        ' rel_err =', ABS(f1_num-f1_analytic)/f1_analytic
-         END IF
-         DEALLOCATE( Kt, Mt, EigVectt, Omegat )
-      END IF
-   END BLOCK
-
    ErrStat = ErrID_None
    ErrMsg  = ''
 
@@ -11414,9 +11359,15 @@ END IF
 
       WRITE (UnSu,'(//,2X,A,/)')  'Fore-aft tower modes -- FE-solve vs. ED-matrix (item 8a/8c) frequencies:'
       IF ( p%NTwFAModes > 0 ) THEN
-         WRITE (UnSu,'(A)')  '  Mode   FreqFE(Hz)   FreqED(Hz)   GenMass(kg)   MaxCij(-)'
+         ! FreqFE/FreqED printed at full double precision (ES22.14, Task 7 Step 1) so the
+         ! Gate-2a 1e-6-relative cross-check against proto/out/ebref-5mw.json has the
+         ! resolution to actually discriminate at that tolerance; the prior F13.4 (4
+         ! decimal places) only carried ~1e-4 relative resolution near mode 1. Diagnostic
+         ! format only -- guarded by TwrShapeMod==1, so the legacy (TwrShapeMod=legacy)
+         ! summary-file byte-image and gate.sh are unaffected.
+         WRITE (UnSu,'(A)')  '  Mode         FreqFE(Hz)               FreqED(Hz)         GenMass(kg)   MaxCij(-)'
          DO I = 1,p%NTwFAModes
-            WRITE (UnSu,'(I6,2F13.4,ES14.4,F11.4)')  I, p%TwrFAFreqFE(I), p%TwrFAFreqED(I), p%TwrFAGenMass(I), p%TwrFAMaxCij
+            WRITE (UnSu,'(I6,2ES24.14,ES14.4,F11.4)')  I, p%TwrFAFreqFE(I), p%TwrFAFreqED(I), p%TwrFAGenMass(I), p%TwrFAMaxCij
          END DO
       ELSE
          WRITE (UnSu,'(2X,A)')  'none requested (TwFAModes=0)'
@@ -11424,9 +11375,9 @@ END IF
 
       WRITE (UnSu,'(//,2X,A,/)')  'Side-to-side tower modes -- FE-solve vs. ED-matrix (item 8a/8c) frequencies:'
       IF ( p%NTwSSModes > 0 ) THEN
-         WRITE (UnSu,'(A)')  '  Mode   FreqFE(Hz)   FreqED(Hz)   GenMass(kg)   MaxCij(-)'
+         WRITE (UnSu,'(A)')  '  Mode         FreqFE(Hz)               FreqED(Hz)         GenMass(kg)   MaxCij(-)'
          DO I = 1,p%NTwSSModes
-            WRITE (UnSu,'(I6,2F13.4,ES14.4,F11.4)')  I, p%TwrSSFreqFE(I), p%TwrSSFreqED(I), p%TwrSSGenMass(I), p%TwrSSMaxCij
+            WRITE (UnSu,'(I6,2ES24.14,ES14.4,F11.4)')  I, p%TwrSSFreqFE(I), p%TwrSSFreqED(I), p%TwrSSGenMass(I), p%TwrSSMaxCij
          END DO
       ELSE
          WRITE (UnSu,'(2X,A)')  'none requested (TwSSModes=0)'
