@@ -155,7 +155,7 @@ int32_t ua_dll_init(const UA_DllInitInput *init, void **ctx, char *msg, int32_t 
                                                      sizeof(ua_polar_params));
     if (!prm) { free_ctx(c); ua_msg(msg, msg_len, "ua_dll_init: out of memory (params)"); return -1; }
     int n_warn = 0;
-    if (ua_params_parse(init->param_str, init->param_len, prm, c->n_polars,
+    if (ua_params_load(init->param_str, init->param_len, prm, c->n_polars,
                         &n_warn, msg, msg_len) != 0) {
         free(prm); free_ctx(c);
         return -1;

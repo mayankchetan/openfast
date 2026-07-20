@@ -476,6 +476,10 @@ ua_regression("ua_dll_hgm"                  "unsteadyaero")
 # Requires the ua_oye example lib staged into the test run directory; see
 # stage_ua_dll_oye custom target.
 ua_regression("ua_dll_oye"                  "unsteadyaero")
+# ua_dll_bv: UA_Mod=9 acceptance case (reference Boeing-Vertol DLL vs built-in
+# UA_Mod=7). Params (alpha1/alpha2/tc) come from ua_bv_params.txt; the case's
+# DU21_A17.dat adds RelThickness (required by the built-in BV model).
+ua_regression("ua_dll_bv"                   "unsteadyaero")
 
 # BeamDyn regression tests
 bd_regression("bd_5MW_dynamic"               "beamdyn;dynamic")

@@ -101,7 +101,7 @@ foreach(srcDir seastate_wr_kin1)
   file(COPY "${CMAKE_CURRENT_LIST_DIR}/r-test/modules/seastate/${srcDir}"
        DESTINATION "${CTEST_BINARY_DIR}/modules/seastate/")
 endforeach()
-foreach(srcDir ua_dll_hgm ua_dll_oye)
+foreach(srcDir ua_dll_hgm ua_dll_oye ua_dll_bv)
   file(COPY "${CMAKE_CURRENT_LIST_DIR}/r-test/modules/unsteadyaero/${srcDir}"
        DESTINATION "${CTEST_BINARY_DIR}/modules/unsteadyaero/")
 endforeach()
@@ -193,12 +193,22 @@ add_custom_target(
 )
 
 add_custom_target(
+  stage_ua_dll_bv ALL
+  DEPENDS ua_bv
+  COMMAND "${CMAKE_COMMAND}" -E copy
+    "$<TARGET_FILE:ua_bv>"
+    "${CTEST_BINARY_DIR}/modules/unsteadyaero/ua_dll_bv/ua_bv_dll$<$<PLATFORM_ID:Windows>:.dll>"
+  COMMENT "Staging reference UA DLL (ua_bv) into ua_dll_bv test directory"
+)
+
+add_custom_target(
   regression_tests ALL
   DEPENDS
     openfast
     regression_test_controllers
     stage_ua_dll_hgm
     stage_ua_dll_oye
+    stage_ua_dll_bv
 )
 
 add_custom_target(

@@ -155,4 +155,5 @@ option(BUILD_UA_DLL_EXAMPLES "Build reference UA user-DLL examples (modules/aero
 if(BUILD_TESTING OR BUILD_UA_DLL_EXAMPLES)
   add_subdirectory(examples/ua_dll_hgm)
   add_subdirectory(examples/ua_dll_oye)
+  add_subdirectory(examples/ua_dll_bv)
 endif()

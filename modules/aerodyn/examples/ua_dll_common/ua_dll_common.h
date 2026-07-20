@@ -293,6 +293,47 @@ static inline int ua_params_parse(const char *param_str, int32_t param_len,
     return 0;
 }
 
+/* The UA_Mod=9 bridge passes the input-file UADLLParamFile entry to the DLL
+ * VERBATIM as an opaque string (UA_Dll.f90: paramStr = InitInp%UA_DLL_ParamFile,
+ * no file I/O, no PriPath) -- interpreting it is the DLL's job. These reference
+ * DLLs treat it as a PATH to a parameter file (relative paths resolve against
+ * the process working directory, i.e. the run directory for the drivers). If
+ * the path cannot be opened, the string is parsed directly as inline parameter
+ * text, so both `UADLLParamFile "params.txt"` and an inline one-liner like
+ * `UADLLParamFile "alpha1 0.26 alpha2 -0.26 tc 0.21"` (single line only) work.
+ * Returns 0 ok, -1 fatal (parse error or unreadable-but-existing file). */
+static inline int ua_params_load(const char *param_str, int32_t param_len,
+                                 ua_polar_params *out, int32_t n_polars,
+                                 int *n_warn, char *msg, int32_t msg_len) {
+    /* trim leading/trailing whitespace of the raw string */
+    while (param_len > 0 && (param_str[0] == ' ' || param_str[0] == '\t')) { param_str++; param_len--; }
+    while (param_len > 0 && (param_str[param_len-1] == ' ' || param_str[param_len-1] == '\t' ||
+                             param_str[param_len-1] == '\r' || param_str[param_len-1] == '\n')) param_len--;
+    if (param_len <= 0)
+        return ua_params_parse(NULL, 0, out, n_polars, n_warn, msg, msg_len);
+
+    char path[1024];
+    if (param_len < (int32_t)sizeof path) {
+        memcpy(path, param_str, (size_t)param_len);
+        path[param_len] = '\0';
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            if (fseek(f, 0, SEEK_END) != 0) { fclose(f); ua_msg(msg, msg_len, "ua_params_load: seek failed"); return -1; }
+            long sz = ftell(f);
+            if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); ua_msg(msg, msg_len, "ua_params_load: tell/seek failed"); return -1; }
+            char *text = (char *)malloc((size_t)sz + 1);
+            if (!text) { fclose(f); ua_msg(msg, msg_len, "ua_params_load: out of memory"); return -1; }
+            size_t got = fread(text, 1, (size_t)sz, f);
+            fclose(f);
+            int rc = ua_params_parse(text, (int32_t)got, out, n_polars, n_warn, msg, msg_len);
+            free(text);
+            return rc;
+        }
+    }
+    /* not an openable path: parse the string itself as inline parameters */
+    return ua_params_parse(param_str, param_len, out, n_polars, n_warn, msg, msg_len);
+}
+
 /* ------------------------------------------------------------------ */
 /* Per-polar tables (deep copies + derived separation tables)         */
 /* ------------------------------------------------------------------ */
