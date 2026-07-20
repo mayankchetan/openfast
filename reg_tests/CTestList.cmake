@@ -484,6 +484,16 @@ ua_regression("ua_dll_bv"                   "unsteadyaero")
 # UA_Mod=5). Params (alphaLower/alphaUpper/Cn1/Cn2/Cd0) mirror the built-in
 # run's .UA.sum; see ua_hgmv_params.txt.
 ua_regression("ua_dll_hgmv"                 "unsteadyaero")
+# ad_UADLL_OLAF_reject: negative test -- UA_Mod=9 (user UA DLL) + Wake_Mod=3
+# (OLAF) must abort in AD_Init with the documented message; guards the
+# silent-stale-state failure mode until the DLL bridge learns FVW.
+add_test(NAME ad_UADLL_OLAF_reject
+  COMMAND "${CTEST_AERODYN_EXECUTABLE}" ad_driver.dvr
+  WORKING_DIRECTORY "${CTEST_BINARY_DIR}/modules/aerodyn/ad_UADLL_OLAF_reject")
+set_tests_properties(ad_UADLL_OLAF_reject PROPERTIES
+  PASS_REGULAR_EXPRESSION "is not yet supported with Wake_Mod"
+  TIMEOUT 300 LABELS "aerodyn;unsteadyaero")
+
 # ua_dll_hgmv360 is intentionally NOT registered: the built-in UA_Mod=8 is
 # hard-gated off in this version (UnsteadyAero.f90 UA_ValidateInput: "HGMV360
 # model not implemented for this version"), so no builtin-vs-DLL acceptance

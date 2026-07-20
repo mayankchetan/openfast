@@ -93,7 +93,7 @@ file(MAKE_DIRECTORY ${CTEST_BINARY_DIR})
 foreach(regTest glue-codes/openfast glue-codes/openfast-cpp modules/aerodyn modules/beamdyn modules/hydrodyn modules/inflowwind modules/moordyn modules/subdyn openfast_io)
   file(MAKE_DIRECTORY ${CTEST_BINARY_DIR}/${regTest})
 endforeach()
-foreach(srcDir BAR_Baseline)
+foreach(srcDir BAR_Baseline ad_UADLL_OLAF_reject)
   file(COPY "${CMAKE_CURRENT_LIST_DIR}/r-test/modules/aerodyn/${srcDir}"
        DESTINATION "${CTEST_BINARY_DIR}/modules/aerodyn/")
 endforeach()
