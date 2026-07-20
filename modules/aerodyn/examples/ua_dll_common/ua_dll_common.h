@@ -363,16 +363,28 @@ typedef struct {
     ua_polar_params prm; /* parsed UADLLParamFile record for this polar */
 } ua_polar;
 
-/* AirfoilInfo.f90 ComputeUASeparationFunction_onCl, lines 1219-1297 (first
- * pass; the "harmony" second pass is an algebraic no-op away from clipped
- * boundary rows). Used by the built-in for UA_HGM and UA_Oye
- * (AirfoilInfo.f90:883: UA_f_cn = UAMod /= UA_HGM .and. UAMod /= UA_Oye).
+/* AirfoilInfo.f90 ComputeUASeparationFunction_onCl, lines 1219-1297 -- the
+ * COMPLETE three-stage pipeline. Used by the built-in for UA_HGM and UA_Oye
+ * (AirfoilInfo.f90:883: UA_f_cn = UAMod /= UA_HGM .and. UAMod /= UA_Oye):
+ *   1. Kirchhoff inversion per row (:1245-1275);
+ *   2. ComputeUASeparationFunction_zero (:1315-1360): beyond the f-minima
+ *      bracketing [alphaLower, alphaUpper], force f=0, cl_fs=cl, and a
+ *      break-line cl_fa; sets alphaBreak/CnBreak. REQUIRES prm.alphaLower/
+ *      alphaUpper (from the built-in .UA.sum).
+ *   3. "Ensuring everything is in harmony" (:1279-1292): re-derive f from
+ *      (cl - fs)/(cl_inv - fs), clipped [0,1].
+ * (hgm_dll.c, frozen, implements stage 1 only -- a documented deviation that
+ * matters beyond the [alphaLower, alphaUpper] neighborhood, e.g. deep stall.)
  * Returns 0 on success, -1 on allocation failure. */
 static inline int ua_build_septables_on_cl(ua_polar *p) {
-    p->f_st  = (double *)malloc(sizeof(double) * (size_t)p->n_alpha);
-    p->cl_fs = (double *)malloc(sizeof(double) * (size_t)p->n_alpha);
-    if (!p->f_st || !p->cl_fs) return -1;
-    for (int32_t i = 0; i < p->n_alpha; i++) {
+    int32_t n = p->n_alpha;
+    p->f_st  = (double *)malloc(sizeof(double) * (size_t)n);
+    p->cl_fs = (double *)malloc(sizeof(double) * (size_t)n);
+    double *cl_fa = (double *)malloc(sizeof(double) * (size_t)n);
+    if (!p->f_st || !p->cl_fs || !cl_fa) { free(cl_fa); return -1; }
+
+    /* ---- stage 1: Kirchhoff inversion ---- */
+    for (int32_t i = 0; i < n; i++) {
         double a  = p->alpha[i];
         double cl = p->Cl[i];
         double f_st, fs;
@@ -397,7 +409,62 @@ static inline int ua_build_septables_on_cl(ua_polar *p) {
         }
         p->f_st[i]  = f_st;
         p->cl_fs[i] = fs;
+        cl_fa[i]    = p->Cl_alpha * (a - p->alpha0);  /* :1273 */
     }
+    if (fabs(p->Cl_alpha) < 1e-12) { free(cl_fa); return 0; } /* :1236 branch keeps stage-1 values */
+
+    /* ---- stage 2: ComputeUASeparationFunction_zero (:1315-1360) ---- */
+    {
+        /* iTemp: FIRST row of min f among alpha < alphaLower; iLow: LAST row
+         * (max alpha) below alphaLower whose f equals that min. iHigh: FIRST
+         * row of min f among alpha > alphaUpper. (1-based in Fortran; kept
+         * 0-based here with the same selection semantics.) */
+        int32_t iTemp = -1, iLow = -1, iHigh = -1;
+        for (int32_t i = 0; i < n; i++) {
+            if (p->alpha[i] < p->prm.alphaLower &&
+                (iTemp < 0 || p->f_st[i] < p->f_st[iTemp])) iTemp = i;
+        }
+        if (iTemp >= 0) {
+            for (int32_t i = 0; i < n; i++)
+                if (p->alpha[i] < p->prm.alphaLower && p->f_st[i] == p->f_st[iTemp]) iLow = i;
+        }
+        for (int32_t i = 0; i < n; i++) {
+            if (p->alpha[i] > p->prm.alphaUpper &&
+                (iHigh < 0 || p->f_st[i] < p->f_st[iHigh])) iHigh = i;
+        }
+        if (iLow >= 0 && iHigh >= 0) {
+            p->alphaBreakUpper = p->alpha[iHigh];
+            p->alphaBreakLower = p->alpha[iLow];
+            p->CnBreakUpper    = cl_fa[iHigh];
+            p->CnBreakLower    = cl_fa[iLow];
+            double c_RateBreak = (p->CnBreakUpper - p->CnBreakLower)
+                               / ((p->alphaBreakUpper - UA_TWOPI) - p->alphaBreakLower);
+            for (int32_t i = 0; i <= iLow; i++) {
+                cl_fa[i]    = (p->alpha[i] - p->alphaBreakLower) * c_RateBreak + p->CnBreakLower;
+                p->cl_fs[i] = p->Cl[i];
+                p->f_st[i]  = 0.0;
+            }
+            for (int32_t i = iHigh; i < n; i++) {
+                cl_fa[i]    = (p->alpha[i] - p->alphaBreakUpper) * c_RateBreak + p->CnBreakUpper;
+                p->cl_fs[i] = p->Cl[i];
+                p->f_st[i]  = 0.0;
+            }
+        }
+    }
+
+    /* ---- stage 3: harmony pass (:1279-1292) ---- */
+    for (int32_t i = 0; i < n; i++) {
+        double fs = p->cl_fs[i];
+        double cl_inv = p->Cl_alpha * (p->alpha[i] - p->alpha0);   /* Eq. 64 */
+        if (fabs(cl_inv - fs) > 1e-12 * fmax(1.0, fabs(cl_inv))) {
+            double f = (p->Cl[i] - fs) / (cl_inv - fs);            /* Eq. 60 */
+            p->f_st[i] = ua_clamp(f, 0.0, 1.0);
+        } else {
+            p->f_st[i] = 1.0;
+        }
+    }
+
+    free(cl_fa);
     return 0;
 }
 

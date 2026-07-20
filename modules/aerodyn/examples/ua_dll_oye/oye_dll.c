@@ -19,7 +19,9 @@
  * built-in's UA_Input_ExtrapInterp with 2 input points -- the driver case).
  * The driver cases pin IntegrationMethod=1 (RK4) to match.
  *
- * Param file: only T_f0 is consulted (default 3.0, AirfoilInfo.f90:901).
+ * Param file: REQUIRED per polar: alphaLower, alphaUpper (rad; the f-zeroing
+ * anchors of ComputeUASeparationFunction_zero -- take them from the built-in
+ * run's .UA.sum). Optional: T_f0 (default 3.0, AirfoilInfo.f90:901).
  *
  * Plain C11. No dependencies beyond libm and ua_dll_common.h.
  */
@@ -160,6 +162,17 @@ int32_t ua_dll_init(const UA_DllInitInput *init, void **ctx, char *msg, int32_t 
         free(prm); free_ctx(c);
         return -1;
     }
+    for (int32_t k = 0; k < c->n_polars; k++) {
+        const unsigned need = UA_PK_ALPHALOWER | UA_PK_ALPHAUPPER;
+        if ((prm[k].set & need) != need) {
+            if (msg && msg_len > 0)
+                snprintf(msg, (size_t)msg_len,
+                         "ua_dll_init (Oye): polar %d is missing required param-file entries "
+                         "alphaLower/alphaUpper", k);
+            free(prm); free_ctx(c);
+            return -1;
+        }
+    }
 
     /* Deep-copy polars (ABI: init->polars need not persist past this call)
      * and build the Cl-based separation tables (UA_f_cn false for Oye). */
@@ -170,13 +183,18 @@ int32_t ua_dll_init(const UA_DllInitInput *init, void **ctx, char *msg, int32_t 
         return -1;
     }
     for (int32_t k = 0; k < c->n_polars; k++) {
-        if (ua_polar_copy(&c->polars[k], &init->polars[k]) != 0 ||
-            ua_build_septables_on_cl(&c->polars[k]) != 0) {
+        if (ua_polar_copy(&c->polars[k], &init->polars[k]) != 0) {
             free(prm); free_ctx(c);
             ua_msg(msg, msg_len, "ua_dll_init: out of memory (polar tables)");
             return -1;
         }
-        c->polars[k].prm = prm[k];
+        c->polars[k].prm = prm[k];   /* MUST precede the table build: stage 2
+                                        of the Cl pipeline reads prm.alphaLower/Upper */
+        if (ua_build_septables_on_cl(&c->polars[k]) != 0) {
+            free(prm); free_ctx(c);
+            ua_msg(msg, msg_len, "ua_dll_init: out of memory (separation tables)");
+            return -1;
+        }
     }
     free(prm);
 

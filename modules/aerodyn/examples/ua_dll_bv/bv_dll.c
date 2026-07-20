@@ -249,6 +249,10 @@ static void bv_output_elem(const Ctx *c, const Elem *e, const ua_polar *pol,
     y->Cm = Cm;
     y->Cn = Cl * cos(alpha_50) + Cd * sin(alpha_50);                         /* :4291 */
     y->Cc = Cl * sin(alpha_50) - Cd * cos(alpha_50);                         /* :4292 */
+#ifdef BV_DLL_DEBUG
+    fprintf(stderr, "BVDBG out adot=%.8f adotnorm=%.8f aL=%d aD=%d a34=%.8f aEL=%.8f aLagD=%.8f aED=%.8f Cl=%.8f\n",
+            c->alpha_dot, adotnorm, e->activeL, e->activeD, alpha_34, alphaE_L, alphaLag_D, alphaE_D, Cl);
+#endif
 }
 
 static void free_ctx(Ctx *c) {
