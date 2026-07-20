@@ -484,6 +484,12 @@ ua_regression("ua_dll_bv"                   "unsteadyaero")
 # UA_Mod=5). Params (alphaLower/alphaUpper/Cn1/Cn2/Cd0) mirror the built-in
 # run's .UA.sum; see ua_hgmv_params.txt.
 ua_regression("ua_dll_hgmv"                 "unsteadyaero")
+# ua_dll_hgmv360 is intentionally NOT registered: the built-in UA_Mod=8 is
+# hard-gated off in this version (UnsteadyAero.f90 UA_ValidateInput: "HGMV360
+# model not implemented for this version"), so no builtin-vs-DLL acceptance
+# run is possible. The example builds (stage_ua_dll_hgmv360) and its Cn-table
+# pipeline is validated against the built-in AirfoilInfo writeback; see
+# modules/aerodyn/examples/ua_dll_hgmv360/README.md.
 
 # BeamDyn regression tests
 bd_regression("bd_5MW_dynamic"               "beamdyn;dynamic")
