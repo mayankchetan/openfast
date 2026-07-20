@@ -200,11 +200,26 @@ static inline int ua_params_apply(ua_polar_params *p, const char *key, double va
     return 0;
 }
 
+/* Portable in-place tokenizer (strtok_r is POSIX, absent from MSVC's C
+ * runtime). Splits *sp at any delimiter in delims; returns NULL at end. */
+static inline char *ua_strtok(char **sp, const char *delims) {
+    char *s = *sp;
+    if (!s) return NULL;
+    while (*s && strchr(delims, *s)) s++;
+    if (!*s) { *sp = NULL; return NULL; }
+    char *tok = s;
+    while (*s && !strchr(delims, *s)) s++;
+    if (*s) { *s = '\0'; *sp = s + 1; } else { *sp = NULL; }
+    return tok;
+}
+
 /* Parse param_str (length param_len; may be empty) into out[n_polars].
- * All records start as defaults; global keys update a running default that
- * seeds polar blocks that appear AFTER them; 'polar <id>' ... 'end' blocks
- * override per polar. Returns 0 on success, -1 on hard error (bad polar id).
- * Unrecognized keys are counted in *n_warn (never fatal). */
+ * Order-independent semantics: global keys (outside any block) set defaults
+ * for ALL polars; 'polar <id>' ... 'end' blocks override per polar,
+ * regardless of where the globals appear in the file. Implemented as two
+ * passes (globals, then blocks) so a global key after a block cannot clobber
+ * that block's explicit value. Returns 0 on success, -1 on hard error (bad
+ * polar id). Unrecognized keys are counted in *n_warn (never fatal). */
 static inline int ua_params_parse(const char *param_str, int32_t param_len,
                                   ua_polar_params *out, int32_t n_polars,
                                   int *n_warn, char *msg, int32_t msg_len) {
@@ -214,55 +229,67 @@ static inline int ua_params_parse(const char *param_str, int32_t param_len,
     if (n_warn) *n_warn = 0;
     if (!param_str || param_len <= 0) return 0;
 
-    /* NUL-terminated working copy (param_str need not be terminated) */
-    char *buf = (char *)malloc((size_t)param_len + 1);
-    if (!buf) { ua_msg(msg, msg_len, "ua_params_parse: out of memory"); return -1; }
-    memcpy(buf, param_str, (size_t)param_len);
-    buf[param_len] = '\0';
+    for (int pass = 0; pass < 2; pass++) {
+        /* fresh NUL-terminated working copy per pass (tokenizing mutates it;
+         * param_str need not be terminated) */
+        char *buf = (char *)malloc((size_t)param_len + 1);
+        if (!buf) { ua_msg(msg, msg_len, "ua_params_parse: out of memory"); return -1; }
+        memcpy(buf, param_str, (size_t)param_len);
+        buf[param_len] = '\0';
 
-    ua_polar_params *cur = &global;   /* global scope until first polar block */
-    int in_block = 0;
-    char *save_line = NULL;
-    for (char *line = strtok_r(buf, "\r\n", &save_line); line;
-         line = strtok_r(NULL, "\r\n", &save_line)) {
-        char *hash = strchr(line, '#');
-        if (hash) *hash = '\0';
-        char *save_tok = NULL;
-        char *key = strtok_r(line, " \t", &save_tok);
-        if (!key) continue;
-        if (ua_params_key_eq(key, "end")) {
-            cur = &global; in_block = 0;
-            continue;
-        }
-        char *valstr = strtok_r(NULL, " \t", &save_tok);
-        if (!valstr) {
-            if (n_warn) (*n_warn)++;
-            continue;
-        }
-        if (ua_params_key_eq(key, "polar")) {
-            long id = strtol(valstr, NULL, 10);
-            if (id < 0 || id >= (long)n_polars) {
-                if (msg && msg_len > 0)
-                    snprintf(msg, (size_t)msg_len, "ua_params_parse: polar id %ld out of range [0,%d)", id, n_polars);
-                free(buf);
-                return -1;
+        ua_polar_params *cur = NULL;   /* non-NULL only inside a polar block */
+        char *lines = buf;
+        for (char *line = ua_strtok(&lines, "\r\n"); line;
+             line = ua_strtok(&lines, "\r\n")) {
+            char *hash = strchr(line, '#');
+            if (hash) *hash = '\0';
+            char *toks = line;
+            char *key = ua_strtok(&toks, " \t");
+            if (!key) continue;
+            if (ua_params_key_eq(key, "end")) {
+                cur = NULL;
+                continue;
             }
-            cur = &out[id]; in_block = 1;
-            continue;
-        }
-        double val = strtod(valstr, NULL);
-        if (ua_params_apply(cur, key, val)) {
-            if (!in_block) {  /* global key: re-seed all polars not yet in a block */
-                for (int32_t k = 0; k < n_polars; k++) {
-                    ua_params_apply(&out[k], key, val);
-                    out[k].set |= cur->set;
+            char *valstr = ua_strtok(&toks, " \t");
+            if (!valstr) {
+                if (n_warn && pass == 0) (*n_warn)++;
+                continue;
+            }
+            if (ua_params_key_eq(key, "polar")) {
+                char *endp = NULL;
+                long id = strtol(valstr, &endp, 10);
+                if (endp == valstr || *endp != '\0' || id < 0 || id >= (long)n_polars) {
+                    if (msg && msg_len > 0)
+                        snprintf(msg, (size_t)msg_len,
+                                 "ua_params_parse: bad polar id '%s' (valid: 0..%d)", valstr, n_polars - 1);
+                    free(buf);
+                    return -1;
                 }
+                cur = &out[id];
+                continue;
             }
-        } else {
-            if (n_warn) (*n_warn)++;
+            /* pass 0: apply only global keys (to every polar);
+             * pass 1: apply only block keys (to that polar) */
+            int in_block = (cur != NULL);
+            if (in_block != pass) {
+                /* still validate key spelling on the pass that skips it? No:
+                 * each line is validated exactly once, on its own pass. */
+                continue;
+            }
+            double val = strtod(valstr, NULL);
+            int known;
+            if (in_block) {
+                known = ua_params_apply(cur, key, val);
+            } else {
+                known = 1;
+                for (int32_t k = 0; k < n_polars; k++)
+                    known = ua_params_apply(&out[k], key, val);
+                if (n_polars == 0) known = ua_params_apply(&global, key, val); /* validate spelling */
+            }
+            if (!known && n_warn) (*n_warn)++;
         }
+        free(buf);
     }
-    free(buf);
     return 0;
 }
 
