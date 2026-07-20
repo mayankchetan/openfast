@@ -140,6 +140,8 @@ typedef struct {
     double T_V0, T_VL, Cn1, Cn2, x_cp_bar;
     /* BV */
     double alpha1, alpha2, tc;
+    /* Cn construction (HGMV; HGMV360 forces 0) */
+    double Cd0;
     /* HGMV/HGMV360 breakpoints (from the builtin .UA.sum) */
     double alphaLower, alphaUpper, c_alphaLower, c_alphaUpper;
     double CnBreakLower, CnBreakUpper, alphaBreakLower, alphaBreakUpper;
@@ -153,7 +155,8 @@ enum {
     UA_PK_ALPHALOWER = 1u << 5, UA_PK_ALPHAUPPER = 1u << 6,
     UA_PK_CALPHALOWER = 1u << 7, UA_PK_CALPHAUPPER = 1u << 8,
     UA_PK_CNBREAKLOWER = 1u << 9, UA_PK_CNBREAKUPPER = 1u << 10,
-    UA_PK_ALPHABREAKLOWER = 1u << 11, UA_PK_ALPHABREAKUPPER = 1u << 12
+    UA_PK_ALPHABREAKLOWER = 1u << 11, UA_PK_ALPHABREAKUPPER = 1u << 12,
+    UA_PK_CD0_SET = 1u << 13
 };
 
 static inline void ua_params_defaults(ua_polar_params *p) {
@@ -181,6 +184,7 @@ static inline int ua_params_apply(ua_polar_params *p, const char *key, double va
         {"x_cp_bar", &p->x_cp_bar, 0},
         {"alpha1", &p->alpha1, UA_PK_ALPHA1}, {"alpha2", &p->alpha2, UA_PK_ALPHA2},
         {"tc", &p->tc, UA_PK_TC},
+        {"Cd0", &p->Cd0, UA_PK_CD0_SET},
         {"alphaLower", &p->alphaLower, UA_PK_ALPHALOWER},
         {"alphaUpper", &p->alphaUpper, UA_PK_ALPHAUPPER},
         {"c_alphaLower", &p->c_alphaLower, UA_PK_CALPHALOWER},
@@ -345,6 +349,17 @@ typedef struct {
     double  Cd0;       /* AirfoilInfo.f90:929-937,972: min(Cd) over |alpha|<=20deg */
     double *f_st;      /* [n_alpha] separation function on the native alpha grid */
     double *cl_fs;     /* [n_alpha] fully-separated coefficient on the native grid */
+    /* Cn-based tables (UA_f_cn models: HGMV, HGMV360; NULL for Cl-based) */
+    double *cn;        /* [n_alpha] Cn = Cl cos(a) + (Cd - Cd0) sin(a) */
+    double *cn_fa;     /* [n_alpha] fully-attached Cn (ComputeUA360_AttachedFlow) */
+    double *cn_fs;     /* [n_alpha] fully-separated Cn (ComputeUA360_updateCnSeparated) */
+    /* breakpoints derived by the Cn-based builder (mirror of BL_p fields) */
+    double alphaLower, alphaUpper;       /* snapped to grid (AttachedFlow overwrite) */
+    double c_alphaLower, c_alphaUpper;   /* cn at iLower/iUpper */
+    double alphaBreakLower, alphaBreakUpper;
+    double CnBreakLower, CnBreakUpper;
+    double alpha0ReverseFlow;
+    int32_t iLower, iUpper;
     ua_polar_params prm; /* parsed UADLLParamFile record for this polar */
 } ua_polar;
 
@@ -384,6 +399,201 @@ static inline int ua_build_septables_on_cl(ua_polar *p) {
         p->cl_fs[i] = fs;
     }
     return 0;
+}
+
+/* ---- Cn-based separation tables (UA_f_cn true: HGMV, HGMV360) -------- */
+/* Ports of AirfoilInfo.f90 Calculate_Cn (:1155-1172), Compute_iLoweriUpper
+ * (:1299-1313), ComputeUA360_AttachedFlow (:1362-1459),
+ * ComputeUA360_updateSeparationF (:1461-1533),
+ * ComputeUA360_updateCnSeparated (:1535-1563), ComputeUA360_CnOffset
+ * (:1565-1586), and NWTC_Num.f90 fZeros (:7168-7203).
+ * Requires prm.alphaLower/alphaUpper (from the built-in run's .UA.sum);
+ * everything else is derived exactly as the built-in does. Cd0 is the value
+ * used in the Cn construction (pass 0.0 for HGMV360 per AirfoilInfo.f90:954/968). */
+
+/* ComputeUA360_CnOffset */
+static inline double ua_cn_offset360(const ua_polar *p, int32_t row) {
+    double CnOffset = (p->cn[p->iLower - 1] > -0.05) ? p->cn[p->iLower - 1] + 0.05 : 0.0;
+    double SlopeScale = 0.1 * (180.0 / UA_PI);
+    return CnOffset * (tanh(SlopeScale * (p->alpha[row] + UA_PIBY2)) -
+                       tanh(SlopeScale * (p->alpha[row] - UA_PIBY2))) / 2.0;
+}
+
+/* Returns 0 ok, -1 OOM. Populates cn, cn_fa, f_st, cn_fs + breakpoints. */
+static inline int ua_build_septables_on_cn(ua_polar *p, double Cd0_for_cn) {
+    int32_t n = p->n_alpha;
+    p->cn    = (double *)malloc(sizeof(double) * (size_t)n);
+    p->cn_fa = (double *)malloc(sizeof(double) * (size_t)n);
+    p->cn_fs = (double *)malloc(sizeof(double) * (size_t)n);
+    p->f_st  = (double *)malloc(sizeof(double) * (size_t)n);
+    double *tmp_a = (double *)malloc(sizeof(double) * (size_t)n);
+    double *tmp_f = (double *)malloc(sizeof(double) * (size_t)n);
+    if (!p->cn || !p->cn_fa || !p->cn_fs || !p->f_st || !tmp_a || !tmp_f) {
+        free(tmp_a); free(tmp_f);
+        return -1;
+    }
+
+    /* Calculate_Cn */
+    for (int32_t i = 0; i < n; i++)
+        p->cn[i] = p->Cl[i] * cos(p->alpha[i]) + (p->Cd[i] - Cd0_for_cn) * sin(p->alpha[i]);
+
+    /* Compute_iLoweriUpper (1-based Fortran -> 0-based; iLower here is the
+     * 1-BASED index kept for parity with the Fortran comments; array access
+     * subtracts 1) */
+    {
+        int32_t iL = 0, iU = 0;
+        for (int32_t i = 0; i < n; i++) { if (p->alpha[i] >= p->prm.alphaLower) { iL = i + 1; break; } }
+        for (int32_t i = n - 1; i >= 0; i--) { if (p->alpha[i] <= p->prm.alphaUpper) { iU = i + 1; break; } }
+        if (iL < 1) iL = 1; if (iL > n - 1) iL = n - 1;
+        if (iU < 2) iU = 2; if (iU > n)     iU = n;
+        p->iLower = iL; p->iUpper = iU;
+    }
+    int32_t iL = p->iLower, iU = p->iUpper; /* 1-based */
+
+    /* ComputeUA360_AttachedFlow */
+    p->alphaLower   = p->alpha[iL - 1];
+    p->alphaUpper   = p->alpha[iU - 1];
+    p->c_alphaLower = p->cn[iL - 1];
+    p->c_alphaUpper = p->cn[iU - 1];
+
+    double CnSlopeUpper = (p->cn[iU - 2] - p->cn[iU - 1]) / (p->alpha[iU - 2] - p->alpha[iU - 1]);
+    double alpha0Upper  = (fabs(CnSlopeUpper) < 1e-30) ? p->alpha[iU - 1]
+                          : p->alpha[iU - 1] - p->cn[iU - 1] / CnSlopeUpper;
+    double CnSlopeLower = (p->cn[iL - 1] - p->cn[iL]) / (p->alpha[iL - 1] - p->alpha[iL]);
+    double alpha0Lower  = (fabs(CnSlopeLower) < 1e-30) ? p->alpha[iL - 1]
+                          : p->alpha[iL - 1] - p->cn[iL - 1] / CnSlopeLower;
+
+    /* fZeros(alpha, cn, Period=2pi): piecewise-linear zero crossings */
+    p->alpha0ReverseFlow = p->alpha[0]; /* default if no roots */
+    {
+        double best = -1.0; int found = 0; double root;
+        for (int32_t j = 1; j < n; j++) {
+            if ((p->cn[j-1] < 0.0 && p->cn[j] >= 0.0) || (p->cn[j-1] >= 0.0 && p->cn[j] < 0.0)) {
+                double df = p->cn[j] - p->cn[j-1], dx = p->alpha[j] - p->alpha[j-1];
+                root = p->alpha[j] - p->cn[j] * dx / df;
+                if (fabs(root) >= 45.0 * UA_D2R && fabs(root) > best) { best = fabs(root); p->alpha0ReverseFlow = root; found = 1; }
+            }
+        }
+        if ((p->cn[n-1] < 0.0 && p->cn[0] >= 0.0) || (p->cn[n-1] >= 0.0 && p->cn[0] < 0.0)) {
+            double df = p->cn[0] - p->cn[n-1], dx = p->alpha[0] - p->alpha[n-1] + UA_TWOPI;
+            root = p->alpha[0] - p->cn[0] * dx / df;
+            if (fabs(root) >= 45.0 * UA_D2R && fabs(root) > best) { p->alpha0ReverseFlow = root; found = 1; }
+        }
+        if (found && p->alpha0ReverseFlow < -UA_PIBY2) p->alpha0ReverseFlow += UA_TWOPI;
+    }
+    double CnSlopeReverseFlow = -UA_TWOPI;
+
+    p->alphaBreakUpper = (CnSlopeReverseFlow * p->alpha0ReverseFlow - CnSlopeUpper * alpha0Upper)
+                         / (CnSlopeReverseFlow - CnSlopeUpper);
+    p->CnBreakUpper    = CnSlopeUpper * (p->alphaBreakUpper - alpha0Upper);
+    p->alphaBreakLower = (CnSlopeReverseFlow * (p->alpha0ReverseFlow - UA_TWOPI) - CnSlopeLower * alpha0Lower)
+                         / (CnSlopeReverseFlow - CnSlopeLower);
+    p->CnBreakLower    = CnSlopeLower * (p->alphaBreakLower - alpha0Lower);
+
+    {
+        double x3[3], f3[3];
+        x3[0] = p->alpha0ReverseFlow - UA_TWOPI; x3[1] = p->alphaBreakLower; x3[2] = p->alpha[iL - 1];
+        f3[0] = 0.0;                             f3[1] = p->CnBreakLower;    f3[2] = p->cn[iL - 1];
+        for (int32_t row = 0; row < iL - 1; row++)
+            p->cn_fa[row] = ua_interp_extrap(x3, f3, 3, p->alpha[row]);
+        for (int32_t row = iL - 1; row < iU; row++)
+            p->cn_fa[row] = p->cn[row];
+        x3[0] = p->alpha[iU - 1]; x3[1] = p->alphaBreakUpper; x3[2] = p->alpha0ReverseFlow;
+        f3[0] = p->cn[iU - 1];    f3[1] = p->CnBreakUpper;    f3[2] = 0.0;
+        for (int32_t row = iU; row < n; row++)
+            p->cn_fa[row] = ua_interp_extrap(x3, f3, 3, p->alpha[row]);
+    }
+
+    /* ComputeUA360_updateSeparationF */
+    for (int32_t row = 0; row < n; row++) {
+        double offset = ua_cn_offset360(p, row);
+        double CnRatio;
+        if (fabs(p->cn_fa[row] - offset) < 1e-30) CnRatio = 1.0;
+        else CnRatio = (p->cn[row] - offset) / (p->cn_fa[row] - offset);
+        if (CnRatio < 0.25) CnRatio = 0.25;
+        double f = 2.0 * sqrt(CnRatio) - 1.0;
+        f = f * f;
+        if (f > 1.0) f = 1.0;
+        if (f < 0.0) f = 0.0;
+        p->f_st[row] = f;
+    }
+    for (int32_t row = iL - 1; row < iU; row++) p->f_st[row] = 1.0;
+
+    /* second-peak fix near 180 deg: work on arrays cshifted by iLowerBreak */
+    {
+        int32_t iLowerBreak = 0; /* 1-based maxloc(alpha, alpha<=alphaBreakLower) */
+        for (int32_t i = 0; i < n; i++) if (p->alpha[i] <= p->alphaBreakLower) iLowerBreak = i + 1;
+        /* Fortran cshift(v, k): result(i) = v(i+k), wrapping */
+        for (int32_t i = 0; i < n; i++) {
+            int32_t src = (i + iLowerBreak) % n;
+            tmp_a[i] = p->alpha[src];
+            tmp_f[i] = p->f_st[src];
+        }
+        for (int32_t i = 1; i < n; i++)
+            if (tmp_a[i] < tmp_a[i-1]) tmp_a[i] += UA_TWOPI;
+
+        int32_t iReverseFlow = 0, iUpperBreak = 0; /* 1-based */
+        {
+            double fmaxv = -1.0;
+            for (int32_t i = 0; i < n; i++)
+                if (tmp_a[i] > p->alphaBreakUpper && tmp_f[i] > fmaxv) { fmaxv = tmp_f[i]; iReverseFlow = i + 1; }
+            double amin = 0.0; int have = 0;
+            for (int32_t i = 0; i < n; i++)
+                if (tmp_a[i] >= p->alphaBreakUpper && (!have || tmp_a[i] < amin)) { amin = tmp_a[i]; iUpperBreak = i + 1; have = 1; }
+        }
+        for (int32_t row = iReverseFlow - 1; row >= iUpperBreak + 1; row--) { /* 1-based loop */
+            if (tmp_f[row - 1] == 0.0) tmp_f[row - 2] = 0.0;
+            if (tmp_f[row - 2] > tmp_f[row - 1]) tmp_f[row - 1] = 0.5 * (tmp_f[row] + tmp_f[row - 2]);
+        }
+        for (int32_t row = iReverseFlow + 1; row <= n - 1; row++) { /* 1-based loop */
+            if (tmp_f[row - 1] == 0.0) tmp_f[row] = 0.0;
+            if (tmp_f[row] > tmp_f[row - 1]) tmp_f[row - 1] = 0.5 * (tmp_f[row] + tmp_f[row - 2]);
+        }
+        for (int32_t i = 0; i < n; i++) {
+            int32_t dst = (i + iLowerBreak) % n; /* undo cshift */
+            p->f_st[dst] = tmp_f[i];
+        }
+    }
+
+    /* ComputeUA360_updateCnSeparated */
+    for (int32_t row = 0; row < n; row++) {
+        if (fabs(p->f_st[row] - 1.0) < 1e-12) {
+            double offset = ua_cn_offset360(p, row);
+            p->cn_fs[row] = 0.5 * (p->cn[row] + offset);
+        } else {
+            p->cn_fs[row] = (p->cn[row] - p->cn_fa[row] * p->f_st[row]) / (1.0 - p->f_st[row]);
+        }
+    }
+
+    free(tmp_a); free(tmp_f);
+    return 0;
+}
+
+/* Cn-based table queries (AFI_ComputeAirfoilCoefs equivalents, InterpOrd=1) */
+static inline double ua_cnfa_query(const ua_polar *p, double alpha) {
+    return ua_interp1(p->alpha, p->cn_fa, p->n_alpha, alpha);
+}
+static inline double ua_cnfs_query(const ua_polar *p, double alpha) {
+    return ua_interp1(p->alpha, p->cn_fs, p->n_alpha, alpha);
+}
+
+/* Get_alphaF, Cn-based branch (UnsteadyAero.f90:3073-3098): invert the
+ * fully-attached Cn piecewise map at x3. alphaE must be pre-wrapped by the
+ * caller if the Fortran wraps it (MPi2Pi at :3074). */
+static inline double ua_get_alphaF_cn(const ua_polar *p, double x3, double alphaE) {
+    double a2[2], c2[2];
+    a2[0] = p->alphaBreakUpper;      c2[0] = p->CnBreakUpper;
+    a2[1] = p->alphaBreakLower + UA_TWOPI; c2[1] = p->CnBreakLower;
+    if (alphaE < p->alphaBreakLower) {
+        return ua_interp_extrap(c2, a2, 2, x3) - UA_TWOPI;   /* note: x is the Cn axis here */
+    } else if (alphaE > p->alphaBreakUpper) {
+        return ua_interp_extrap(c2, a2, 2, x3);
+    } else {
+        double aN[4], cN[4];
+        aN[0] = p->alphaBreakLower; aN[1] = p->alphaLower;   aN[2] = p->alphaUpper;   aN[3] = p->alphaBreakUpper;
+        cN[0] = p->CnBreakLower;    cN[1] = p->c_alphaLower; cN[2] = p->c_alphaUpper; cN[3] = p->CnBreakUpper;
+        return ua_interp_extrap(cN, aN, 4, x3);
+    }
 }
 
 static inline double ua_fst_query(const ua_polar *p, double alpha) {

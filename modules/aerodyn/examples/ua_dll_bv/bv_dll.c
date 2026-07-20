@@ -22,6 +22,14 @@
  *     applies only to UAMod < UA_HGM (:3737), so BV_CalcOutput runs from
  *     t=0 with the zero-init states -- mirrored here exactly.
  *
+ * Bug-for-bug quirk reproduced: UnsteadyAero.f90:1967 assigns
+ * `xd%alpha_dot = alpha_dot` with NO (i,j) index -- a whole-array
+ * assignment that clobbers every element's alpha_dot with the most recently
+ * updated element's value (latent builtin bug, harmless only for
+ * single-element runs). This port models alpha_dot as ONE shared scalar in
+ * the context (not per element) so multi-element DLL runs match the builtin
+ * exactly, including the VAWT jump guard reading the clobbered value.
+ *
  * Airfoil parameters: alpha0 arrives via the ABI; alpha1 (positive stall,
  * rad), alpha2 (negative stall, rad), and tc (relative thickness, the
  * profile-file RelThickness the ABI cannot carry) are REQUIRED entries in
@@ -41,7 +49,6 @@ static const double BV_K1NEG = 0.5;
 typedef struct {
     double  alpha_minus1;       /* xd%alpha_minus1 */
     double  alpha_filt_minus1;  /* xd%alpha_filt_minus1 */
-    double  alpha_dot;          /* xd%alpha_dot */
     double  alpha_dot_minus1;   /* xd%alpha_dot_minus1 */
     int32_t activeL, activeD;   /* OtherState%activeL/activeD */
     int32_t first;              /* OtherState%FirstPass */
@@ -53,6 +60,8 @@ typedef struct {
     int32_t n_elem;
     double  dt;
     double  d34_frac;
+    double  alpha_dot;   /* xd%alpha_dot: ONE value for all elements -- see
+                            header note on the whole-array assignment quirk */
     Elem   *e;
     ua_polar *polars;
     int32_t n_polars;
@@ -86,12 +95,12 @@ static void bv_get_gammas(double tc, double *gammaL, double *gammaD) {
 
 /* BV_getAlphas, UnsteadyAero.f90:1988-2043. alpha_dot is the element's
  * CURRENT discrete state (xd%alpha_dot). Inputs must already be "fixed". */
-static void bv_get_alphas(const Elem *e, const ua_polar *pol, double d34_frac,
+static void bv_get_alphas(double alpha_dot, double chord, const ua_polar *pol, double d34_frac,
                           const ua_fixed_input *fi, double omega,
                           double *alpha_34, double *alphaE_L, double *alphaLag_D,
                           double *adotnorm) {
-    *alpha_34 = ua_get_alpha34(fi->vx, fi->vy, omega, d34_frac * e->chord); /* :2007 */
-    *adotnorm = e->alpha_dot * ua_get_tu(fi->U, e->chord);                  /* :2010 */
+    *alpha_34 = ua_get_alpha34(fi->vx, fi->vy, omega, d34_frac * chord);    /* :2007 */
+    *adotnorm = alpha_dot * ua_get_tu(fi->U, chord);                        /* :2010 */
 
     double dalphaMax = 2.0 * bv_trans_a(pol);                               /* :2016 */
 
@@ -172,8 +181,9 @@ static void bv_update_active(double adotnorm, double alpha, double alphaLag_D,
 /* UA_UpdateDiscOtherState_BV, UnsteadyAero.f90:1905-1983, filterAlpha=.False.
  * Uses the inputs at time t (the built-in interpolates u to t and fixes them
  * before the BV call, UA_UpdateStates:2518-2524,2637-2639). */
-static void bv_update_elem(Elem *e, const ua_polar *pol, double d34_frac, double dt,
+static void bv_update_elem(Ctx *c, Elem *e, const ua_polar *pol, double dt,
                            const UA_DllElemInput *u_raw) {
+    double d34_frac = c->d34_frac;
     ua_fixed_input fi = ua_fix_inputs(u_raw);
     double alpha_34 = ua_get_alpha34(fi.vx, fi.vy, u_raw->omega, d34_frac * e->chord); /* :1938 */
 
@@ -187,16 +197,17 @@ static void bv_update_elem(Elem *e, const ua_polar *pol, double d34_frac, double
 
     double alpha_dot = (alpha_filt_cur - alpha_filt_minus1) / dt;            /* :1957 */
     if (fabs(alpha_dot * dt) > UA_PI * 0.8) {                                /* :1958-1963 */
-        alpha_dot      = e->alpha_dot;  /* keep previous */
+        alpha_dot      = c->alpha_dot;  /* previous == the SHARED value (:1961) */
         alpha_filt_cur = alpha_34;
     }
     e->alpha_minus1      = alpha_34;                                         /* :1964 */
     e->alpha_filt_minus1 = alpha_filt_cur;                                   /* :1965 */
-    e->alpha_dot_minus1  = e->alpha_dot;                                     /* :1966 */
-    e->alpha_dot         = alpha_dot;                                        /* :1967 */
+    e->alpha_dot_minus1  = c->alpha_dot;                                     /* :1966, reads xd%alpha_dot(i,j) == shared */
+    c->alpha_dot         = alpha_dot;                                        /* :1967, WHOLE-ARRAY assignment quirk */
 
     double a34, alphaE_L, alphaLag_D, adotnorm;
-    bv_get_alphas(e, pol, d34_frac, &fi, u_raw->omega, &a34, &alphaE_L, &alphaLag_D, &adotnorm); /* :1973 */
+    bv_get_alphas(c->alpha_dot, e->chord, pol, d34_frac, &fi, u_raw->omega,
+                  &a34, &alphaE_L, &alphaLag_D, &adotnorm);                  /* :1973 */
     bv_update_active(adotnorm, a34, alphaLag_D, alphaE_L, pol, &e->activeL, &e->activeD);        /* :1976 */
 
     e->first = 0;  /* OtherState%FirstPass cleared, UA_UpdateStates:2654 */
@@ -204,12 +215,14 @@ static void bv_update_elem(Elem *e, const ua_polar *pol, double d34_frac, double
 
 /* BV_CalcOutput, UnsteadyAero.f90:4232-4294 (runs from t=0; no FirstPass
  * static branch for BV). Never mutates the element. */
-static void bv_output_elem(const Elem *e, const ua_polar *pol, double d34_frac,
+static void bv_output_elem(const Ctx *c, const Elem *e, const ua_polar *pol,
                            const UA_DllElemInput *u_raw, UA_DllElemOutput *y) {
+    double d34_frac = c->d34_frac;
     ua_fixed_input fi = ua_fix_inputs(u_raw);
 
     double alpha_34, alphaE_L, alphaLag_D, adotnorm;
-    bv_get_alphas(e, pol, d34_frac, &fi, u_raw->omega, &alpha_34, &alphaE_L, &alphaLag_D, &adotnorm); /* :4243 */
+    bv_get_alphas(c->alpha_dot, e->chord, pol, d34_frac, &fi, u_raw->omega,
+                  &alpha_34, &alphaE_L, &alphaLag_D, &adotnorm);             /* :4243, xd%alpha_dot == shared */
     double alphaE_D = bv_alphaE_D(adotnorm, alpha_34, alphaLag_D, pol, e->activeD);                   /* :4244 */
 
     /* Cl (:4255-4263) */
@@ -345,7 +358,7 @@ int32_t ua_dll_update(void *ctx, double t, int64_t step,
     }
     for (int32_t i = 0; i < n_elem; i++) {
         Elem *e = &c->e[i];
-        bv_update_elem(e, &c->polars[e->polar_id], c->d34_frac, c->dt, &u_t[i]);
+        bv_update_elem(c, e, &c->polars[e->polar_id], c->dt, &u_t[i]);
     }
     return UA_DLL_OK;
 }
@@ -360,19 +373,19 @@ int32_t ua_dll_output(void *ctx, double t, const UA_DllElemInput *u, int32_t n_e
     }
     for (int32_t i = 0; i < n_elem; i++) {
         const Elem *e = &c->e[i];
-        bv_output_elem(e, &c->polars[e->polar_id], c->d34_frac, &u[i], &y[i]);
+        bv_output_elem(c, e, &c->polars[e->polar_id], &u[i], &y[i]);
     }
     (void)msg; (void)msg_len;
     return UA_DLL_OK;
 }
 
-/* Pack layout: int32 n_elem, then per element 4 doubles (alpha_minus1,
- * alpha_filt_minus1, alpha_dot, alpha_dot_minus1) + 3 int32
- * (activeL, activeD, first). */
+/* Pack layout: int32 n_elem, double alpha_dot (shared -- see whole-array
+ * quirk note), then per element 3 doubles (alpha_minus1, alpha_filt_minus1,
+ * alpha_dot_minus1) + 3 int32 (activeL, activeD, first). */
 int32_t ua_dll_pack(void *ctx, unsigned char *buf, int64_t *n_bytes, char *msg, int32_t msg_len) {
     Ctx *c = (Ctx *)ctx;
-    int64_t per = 4 * (int64_t)sizeof(double) + 3 * (int64_t)sizeof(int32_t);
-    int64_t needed = (int64_t)sizeof(int32_t) + (int64_t)c->n_elem * per;
+    int64_t per = 3 * (int64_t)sizeof(double) + 3 * (int64_t)sizeof(int32_t);
+    int64_t needed = (int64_t)sizeof(int32_t) + (int64_t)sizeof(double) + (int64_t)c->n_elem * per;
     if (buf == NULL) {
         *n_bytes = needed;
         return UA_DLL_OK;
@@ -385,9 +398,10 @@ int32_t ua_dll_pack(void *ctx, unsigned char *buf, int64_t *n_bytes, char *msg, 
     unsigned char *p = buf;
     int32_t n = c->n_elem;
     memcpy(p, &n, sizeof(int32_t)); p += sizeof(int32_t);
+    memcpy(p, &c->alpha_dot, sizeof(double)); p += sizeof(double);
     for (int32_t i = 0; i < c->n_elem; i++) {
         const Elem *e = &c->e[i];
-        double d[4] = { e->alpha_minus1, e->alpha_filt_minus1, e->alpha_dot, e->alpha_dot_minus1 };
+        double d[3] = { e->alpha_minus1, e->alpha_filt_minus1, e->alpha_dot_minus1 };
         int32_t l[3] = { e->activeL, e->activeD, e->first };
         memcpy(p, d, sizeof d); p += sizeof d;
         memcpy(p, l, sizeof l); p += sizeof l;
@@ -399,8 +413,8 @@ int32_t ua_dll_pack(void *ctx, unsigned char *buf, int64_t *n_bytes, char *msg, 
 
 int32_t ua_dll_unpack(void *ctx, const unsigned char *buf, int64_t n_bytes, char *msg, int32_t msg_len) {
     Ctx *c = (Ctx *)ctx;
-    int64_t per = 4 * (int64_t)sizeof(double) + 3 * (int64_t)sizeof(int32_t);
-    int64_t expected = (int64_t)sizeof(int32_t) + (int64_t)c->n_elem * per;
+    int64_t per = 3 * (int64_t)sizeof(double) + 3 * (int64_t)sizeof(int32_t);
+    int64_t expected = (int64_t)sizeof(int32_t) + (int64_t)sizeof(double) + (int64_t)c->n_elem * per;
     if (n_bytes != expected) {
         snprintf(msg, (size_t)msg_len, "ua_dll_unpack: size mismatch (%lld != %lld)",
                  (long long)n_bytes, (long long)expected);
@@ -413,15 +427,15 @@ int32_t ua_dll_unpack(void *ctx, const unsigned char *buf, int64_t n_bytes, char
         snprintf(msg, (size_t)msg_len, "ua_dll_unpack: n_elem mismatch (%d != %d)", n, c->n_elem);
         return -1;
     }
+    memcpy(&c->alpha_dot, p, sizeof(double)); p += sizeof(double);
     for (int32_t i = 0; i < c->n_elem; i++) {
         Elem *e = &c->e[i];
-        double d[4]; int32_t l[3];
+        double d[3]; int32_t l[3];
         memcpy(d, p, sizeof d); p += sizeof d;
         memcpy(l, p, sizeof l); p += sizeof l;
         e->alpha_minus1      = d[0];
         e->alpha_filt_minus1 = d[1];
-        e->alpha_dot         = d[2];
-        e->alpha_dot_minus1  = d[3];
+        e->alpha_dot_minus1  = d[2];
         e->activeL = l[0];
         e->activeD = l[1];
         e->first   = l[2];
