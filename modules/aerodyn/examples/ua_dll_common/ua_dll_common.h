@@ -1,0 +1,452 @@
+/* ua_dll_common.h -- shared helpers for the reference UA user-DLL examples
+ * (ua_oye, ua_bv, ua_hgmv, ua_hgmv360).
+ *
+ * Header-only, plain C11, no dependencies beyond libm. Everything here is a
+ * verbatim extraction of the corresponding hgm_dll.c helpers (which remain
+ * duplicated there by design -- hgm_dll.c is the frozen, fully self-contained
+ * reference for the UA_Mod=9 ABI and is not refactored to use this header).
+ * Each formula cites its Fortran origin; line numbers refer to the f/ua-dll
+ * branch sources.
+ *
+ * Additions beyond hgm_dll.c:
+ *   - ua_params_*: parser for the UADLLParamFile schema (per-polar UA
+ *     parameters the ABI does not carry -- stall angles, time constants,
+ *     vortex constants, breakpoints). See ua_params_parse() below.
+ */
+#ifndef UA_DLL_COMMON_H
+#define UA_DLL_COMMON_H
+
+#include "ua_dll_api.h"
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <stdio.h>
+#include <ctype.h>
+
+/* ------------------------------------------------------------------ */
+/* Constants (all cite their Fortran origin)                          */
+/* ------------------------------------------------------------------ */
+static const double UA_PI     = 3.14159265358979323846;
+static const double UA_TWOPI  = 6.28318530717958647692;
+static const double UA_PIBY2  = 1.57079632679489661923;
+static const double UA_D2R    = 3.14159265358979323846 / 180.0;
+
+/* UnsteadyAero.f90:67 -- floor on relative velocity so UA math doesn't blow up */
+static const double UA_U_MIN_C = 0.01;
+/* UnsteadyAero.f90 MaxTuOmega -- safety clamp on Tu*omega */
+static const double UA_MAX_TU_OMEGA = 1.5;
+/* AirfoilInfo.f90:878 -- alpha range used to hunt for default Cd0 */
+static const double UA_LIMIT_ALPHA_RANGE = 20.0 * 3.14159265358979323846 / 180.0;
+
+/* AirfoilInfo.f90:901-909 CalculateUACoeffs "Set to default values:" block */
+static const double UA_T_F0_DEFAULT = 3.00;
+static const double UA_T_P_DEFAULT  = 1.70;
+static const double UA_T_V0_DEFAULT = 6.00;  /* AirfoilInfo.f90:902 */
+static const double UA_T_VL_DEFAULT = 11.0;  /* AirfoilInfo.f90:904 */
+static const double UA_B1_DEFAULT   = 0.14;
+static const double UA_B2_DEFAULT   = 0.53;
+static const double UA_A1_DEFAULT   = 0.30;
+static const double UA_A2_DEFAULT   = 0.70;
+
+/* ------------------------------------------------------------------ */
+/* Small numeric helpers                                              */
+/* ------------------------------------------------------------------ */
+
+/* NWTC_Num.f90 MPi2Pi_R8: wrap angle to (-pi, pi] */
+static inline double ua_wrap_pi(double angle) {
+    double a = fmod(angle, UA_TWOPI);
+    if (a < 0.0) a += UA_TWOPI;      /* now in [0, 2pi) -- MODULO semantics */
+    if (a > UA_PI) a -= UA_TWOPI;
+    return a;
+}
+
+/* NWTC_Num.f90:328-362 AddOrSub2Pi_R8: nudge *new_angle by multiples of 2*pi
+ * until it is within pi of old_angle (Fortran INTENT(INOUT) NewAngle). */
+static inline void ua_add_or_sub_2pi(double old_angle, double *new_angle) {
+    double del = old_angle - *new_angle;
+    int n = (int)(del / UA_TWOPI);
+    *new_angle += (double)n * UA_TWOPI;
+    del = old_angle - *new_angle;
+    for (int i = 0; i < 10 && fabs(del) > UA_PI && fabs(old_angle - *new_angle) > 1e-12; i++) {
+        *new_angle += (del >= 0.0 ? UA_TWOPI : -UA_TWOPI);
+        del = old_angle - *new_angle;
+    }
+}
+
+/* Clip + linear interpolation over a table. AirfoilInfo uses cubic-spline
+ * interpolation (CubicSplineInterpM); clip+lerp is the documented fidelity
+ * gap shared with hgm_dll.c (abs-floor ~1e-5 on Cd in the acceptance case). */
+static inline double ua_interp1(const double *x, const double *y, int32_t n, double xi) {
+    if (n <= 0) return 0.0;
+    if (n == 1 || xi <= x[0]) return y[0];
+    if (xi >= x[n - 1]) return y[n - 1];
+    int32_t lo = 0, hi = n - 1;
+    while (hi - lo > 1) {
+        int32_t mid = (lo + hi) / 2;
+        if (x[mid] <= xi) lo = mid; else hi = mid;
+    }
+    double t = (xi - x[lo]) / (x[hi] - x[lo]);
+    return y[lo] + t * (y[hi] - y[lo]);
+}
+
+/* NWTC_Num.f90 InterpExtrapStp (2-4 point breakpoint tables): linear interp
+ * WITH extrapolation beyond the end points (unlike ua_interp1, which clips).
+ * Used by Get_alphaF's Cn->alpha inverse lookups (UnsteadyAero.f90:3083-3097). */
+static inline double ua_interp_extrap(const double *x, const double *y, int32_t n, double xi) {
+    if (n <= 1) return (n == 1) ? y[0] : 0.0;
+    int32_t lo = 0;
+    if (xi >= x[n - 2]) lo = n - 2;
+    else if (xi > x[0]) {
+        int32_t hi = n - 1;
+        while (hi - lo > 1) {
+            int32_t mid = (lo + hi) / 2;
+            if (x[mid] <= xi) lo = mid; else hi = mid;
+        }
+    }
+    double t = (xi - x[lo]) / (x[lo + 1] - x[lo]);
+    return y[lo] + t * (y[lo + 1] - y[lo]);
+}
+
+static inline double ua_clamp(double v, double lo, double hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+/* ------------------------------------------------------------------ */
+/* Message helper                                                     */
+/* ------------------------------------------------------------------ */
+static inline void ua_msg(char *msg, int32_t msg_len, const char *text) {
+    if (msg && msg_len > 0) snprintf(msg, (size_t)msg_len, "%s", text);
+}
+
+/* ------------------------------------------------------------------ */
+/* UADLLParamFile parser                                              */
+/*                                                                    */
+/* Schema (plain text, '#' comments, case-insensitive keys):          */
+/*     A1 0.30            # global default                            */
+/*     polar 0            # 0-based id matching UA_DllInitInput.polar_id */
+/*       alpha1 0.2618    # rad                                       */
+/*       T_f0   3.0                                                   */
+/*     end                                                            */
+/* Global keys before any 'polar' block set defaults for all polars;  */
+/* keys inside a block override for that polar. Unknown keys warn.    */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    /* HGM-family time constants + downwash coefficients */
+    double A1, A2, b1, b2, T_f0, T_p;
+    /* HGMV vortex constants */
+    double T_V0, T_VL, Cn1, Cn2, x_cp_bar;
+    /* BV */
+    double alpha1, alpha2, tc;
+    /* HGMV/HGMV360 breakpoints (from the builtin .UA.sum) */
+    double alphaLower, alphaUpper, c_alphaLower, c_alphaUpper;
+    double CnBreakLower, CnBreakUpper, alphaBreakLower, alphaBreakUpper;
+    /* which fields appeared explicitly (bitmask, UA_PK_*) */
+    unsigned set;
+} ua_polar_params;
+
+enum {
+    UA_PK_ALPHA1 = 1u << 0, UA_PK_ALPHA2 = 1u << 1, UA_PK_TC = 1u << 2,
+    UA_PK_CN1 = 1u << 3, UA_PK_CN2 = 1u << 4,
+    UA_PK_ALPHALOWER = 1u << 5, UA_PK_ALPHAUPPER = 1u << 6,
+    UA_PK_CALPHALOWER = 1u << 7, UA_PK_CALPHAUPPER = 1u << 8,
+    UA_PK_CNBREAKLOWER = 1u << 9, UA_PK_CNBREAKUPPER = 1u << 10,
+    UA_PK_ALPHABREAKLOWER = 1u << 11, UA_PK_ALPHABREAKUPPER = 1u << 12
+};
+
+static inline void ua_params_defaults(ua_polar_params *p) {
+    memset(p, 0, sizeof *p);
+    p->A1 = UA_A1_DEFAULT;  p->A2 = UA_A2_DEFAULT;
+    p->b1 = UA_B1_DEFAULT;  p->b2 = UA_B2_DEFAULT;
+    p->T_f0 = UA_T_F0_DEFAULT; p->T_p = UA_T_P_DEFAULT;
+    p->T_V0 = UA_T_V0_DEFAULT; p->T_VL = UA_T_VL_DEFAULT;
+    p->x_cp_bar = 0.2;  /* AirfoilInfo.f90 default x_cp_bar */
+}
+
+static inline int ua_params_key_eq(const char *a, const char *b) {
+    for (; *a && *b; a++, b++)
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
+    return *a == '\0' && *b == '\0';
+}
+
+/* Apply one key/value to a param record. Returns 1 if recognized. */
+static inline int ua_params_apply(ua_polar_params *p, const char *key, double val) {
+    struct { const char *name; double *field; unsigned bit; } map[] = {
+        {"A1", &p->A1, 0}, {"A2", &p->A2, 0}, {"b1", &p->b1, 0}, {"b2", &p->b2, 0},
+        {"T_f0", &p->T_f0, 0}, {"T_p", &p->T_p, 0},
+        {"T_V0", &p->T_V0, 0}, {"T_VL", &p->T_VL, 0},
+        {"Cn1", &p->Cn1, UA_PK_CN1}, {"Cn2", &p->Cn2, UA_PK_CN2},
+        {"x_cp_bar", &p->x_cp_bar, 0},
+        {"alpha1", &p->alpha1, UA_PK_ALPHA1}, {"alpha2", &p->alpha2, UA_PK_ALPHA2},
+        {"tc", &p->tc, UA_PK_TC},
+        {"alphaLower", &p->alphaLower, UA_PK_ALPHALOWER},
+        {"alphaUpper", &p->alphaUpper, UA_PK_ALPHAUPPER},
+        {"c_alphaLower", &p->c_alphaLower, UA_PK_CALPHALOWER},
+        {"c_alphaUpper", &p->c_alphaUpper, UA_PK_CALPHAUPPER},
+        {"CnBreakLower", &p->CnBreakLower, UA_PK_CNBREAKLOWER},
+        {"CnBreakUpper", &p->CnBreakUpper, UA_PK_CNBREAKUPPER},
+        {"alphaBreakLower", &p->alphaBreakLower, UA_PK_ALPHABREAKLOWER},
+        {"alphaBreakUpper", &p->alphaBreakUpper, UA_PK_ALPHABREAKUPPER},
+    };
+    for (size_t k = 0; k < sizeof map / sizeof map[0]; k++) {
+        if (ua_params_key_eq(key, map[k].name)) {
+            *map[k].field = val;
+            p->set |= map[k].bit;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Parse param_str (length param_len; may be empty) into out[n_polars].
+ * All records start as defaults; global keys update a running default that
+ * seeds polar blocks that appear AFTER them; 'polar <id>' ... 'end' blocks
+ * override per polar. Returns 0 on success, -1 on hard error (bad polar id).
+ * Unrecognized keys are counted in *n_warn (never fatal). */
+static inline int ua_params_parse(const char *param_str, int32_t param_len,
+                                  ua_polar_params *out, int32_t n_polars,
+                                  int *n_warn, char *msg, int32_t msg_len) {
+    ua_polar_params global;
+    ua_params_defaults(&global);
+    for (int32_t k = 0; k < n_polars; k++) out[k] = global;
+    if (n_warn) *n_warn = 0;
+    if (!param_str || param_len <= 0) return 0;
+
+    /* NUL-terminated working copy (param_str need not be terminated) */
+    char *buf = (char *)malloc((size_t)param_len + 1);
+    if (!buf) { ua_msg(msg, msg_len, "ua_params_parse: out of memory"); return -1; }
+    memcpy(buf, param_str, (size_t)param_len);
+    buf[param_len] = '\0';
+
+    ua_polar_params *cur = &global;   /* global scope until first polar block */
+    int in_block = 0;
+    char *save_line = NULL;
+    for (char *line = strtok_r(buf, "\r\n", &save_line); line;
+         line = strtok_r(NULL, "\r\n", &save_line)) {
+        char *hash = strchr(line, '#');
+        if (hash) *hash = '\0';
+        char *save_tok = NULL;
+        char *key = strtok_r(line, " \t", &save_tok);
+        if (!key) continue;
+        if (ua_params_key_eq(key, "end")) {
+            cur = &global; in_block = 0;
+            continue;
+        }
+        char *valstr = strtok_r(NULL, " \t", &save_tok);
+        if (!valstr) {
+            if (n_warn) (*n_warn)++;
+            continue;
+        }
+        if (ua_params_key_eq(key, "polar")) {
+            long id = strtol(valstr, NULL, 10);
+            if (id < 0 || id >= (long)n_polars) {
+                if (msg && msg_len > 0)
+                    snprintf(msg, (size_t)msg_len, "ua_params_parse: polar id %ld out of range [0,%d)", id, n_polars);
+                free(buf);
+                return -1;
+            }
+            cur = &out[id]; in_block = 1;
+            continue;
+        }
+        double val = strtod(valstr, NULL);
+        if (ua_params_apply(cur, key, val)) {
+            if (!in_block) {  /* global key: re-seed all polars not yet in a block */
+                for (int32_t k = 0; k < n_polars; k++) {
+                    ua_params_apply(&out[k], key, val);
+                    out[k].set |= cur->set;
+                }
+            }
+        } else {
+            if (n_warn) (*n_warn)++;
+        }
+    }
+    free(buf);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Per-polar tables (deep copies + derived separation tables)         */
+/* ------------------------------------------------------------------ */
+typedef struct {
+    int32_t n_alpha;
+    double *alpha, *Cl, *Cd, *Cm; /* deep copies; Cm may be NULL (no Cm column) */
+    double  alpha0;    /* == Fortran BL_p%alpha0 (ABI passthrough, UA_Dll.f90) */
+    double  Cl_alpha;  /* == Fortran BL_p%c_lalpha (ABI passthrough) */
+    double  Cd0;       /* AirfoilInfo.f90:929-937,972: min(Cd) over |alpha|<=20deg */
+    double *f_st;      /* [n_alpha] separation function on the native alpha grid */
+    double *cl_fs;     /* [n_alpha] fully-separated coefficient on the native grid */
+    ua_polar_params prm; /* parsed UADLLParamFile record for this polar */
+} ua_polar;
+
+/* AirfoilInfo.f90 ComputeUASeparationFunction_onCl, lines 1219-1297 (first
+ * pass; the "harmony" second pass is an algebraic no-op away from clipped
+ * boundary rows). Used by the built-in for UA_HGM and UA_Oye
+ * (AirfoilInfo.f90:883: UA_f_cn = UAMod /= UA_HGM .and. UAMod /= UA_Oye).
+ * Returns 0 on success, -1 on allocation failure. */
+static inline int ua_build_septables_on_cl(ua_polar *p) {
+    p->f_st  = (double *)malloc(sizeof(double) * (size_t)p->n_alpha);
+    p->cl_fs = (double *)malloc(sizeof(double) * (size_t)p->n_alpha);
+    if (!p->f_st || !p->cl_fs) return -1;
+    for (int32_t i = 0; i < p->n_alpha; i++) {
+        double a  = p->alpha[i];
+        double cl = p->Cl[i];
+        double f_st, fs;
+        if (fabs(p->Cl_alpha) < 1e-12) {
+            f_st = 0.0;                     /* AirfoilInfo.f90:1236-1240 */
+            fs   = cl;
+        } else if (fabs(a - p->alpha0) < 1e-10) {
+            f_st = 1.0;                     /* Eq. 59 */
+            fs   = cl * 0.5;                /* Eq. 61 */
+        } else {
+            double cl_ratio = cl / (p->Cl_alpha * (a - p->alpha0));
+            if (cl_ratio < 0.0) cl_ratio = 0.0;
+            f_st = (2.0 * sqrt(cl_ratio) - 1.0);
+            f_st = f_st * f_st;
+            if (f_st < 1.0) {
+                if (f_st < 0.0) f_st = 0.0;
+                fs = (cl - p->Cl_alpha * (a - p->alpha0) * f_st) / (1.0 - f_st); /* Eq. 61 */
+            } else {
+                f_st = 1.0;
+                fs = cl * 0.5;
+            }
+        }
+        p->f_st[i]  = f_st;
+        p->cl_fs[i] = fs;
+    }
+    return 0;
+}
+
+static inline double ua_fst_query(const ua_polar *p, double alpha) {
+    double f = ua_interp1(p->alpha, p->f_st, p->n_alpha, alpha);
+    return ua_clamp(f, 0.0, 1.0); /* AirfoilInfo.f90:1818 */
+}
+static inline double ua_clfs_query(const ua_polar *p, double alpha) {
+    return ua_interp1(p->alpha, p->cl_fs, p->n_alpha, alpha);
+}
+static inline double ua_cl_query(const ua_polar *p, double alpha) {
+    return ua_interp1(p->alpha, p->Cl, p->n_alpha, alpha);
+}
+static inline double ua_cd_query(const ua_polar *p, double alpha) {
+    return ua_interp1(p->alpha, p->Cd, p->n_alpha, alpha);
+}
+static inline double ua_cm_query(const ua_polar *p, double alpha) {
+    if (!p->Cm) return 0.0; /* AirfoilInfo: no Cm column -> 0 */
+    return ua_interp1(p->alpha, p->Cm, p->n_alpha, alpha);
+}
+
+/* AirfoilInfo.f90:929-937,972 default Cd0: min(Cd) over |alpha| <= 20 deg */
+static inline double ua_compute_default_cd0(const ua_polar *p) {
+    int32_t iMin = -1;
+    double best = 0.0;
+    for (int32_t i = 0; i < p->n_alpha; i++) {
+        if (fabs(p->alpha[i]) <= UA_LIMIT_ALPHA_RANGE) {
+            if (iMin < 0 || p->Cd[i] < best) { best = p->Cd[i]; iMin = i; }
+        }
+    }
+    if (iMin < 0) {
+        for (int32_t i = 0; i < p->n_alpha; i++) {
+            if (iMin < 0 || p->Cd[i] < best) { best = p->Cd[i]; iMin = i; }
+        }
+    }
+    return (iMin >= 0) ? best : 0.0;
+}
+
+/* Deep-copy the ABI polar tables into ua_polar (separation tables NOT built
+ * here -- each model calls its builder). Returns 0 ok, -1 OOM. */
+static inline int ua_polar_copy(ua_polar *p, const UA_DllPolar *src) {
+    memset(p, 0, sizeof *p);
+    p->n_alpha  = src->n_alpha;
+    p->alpha    = (double *)malloc(sizeof(double) * (size_t)p->n_alpha);
+    p->Cl       = (double *)malloc(sizeof(double) * (size_t)p->n_alpha);
+    p->Cd       = (double *)malloc(sizeof(double) * (size_t)p->n_alpha);
+    p->Cm       = src->Cm ? (double *)malloc(sizeof(double) * (size_t)p->n_alpha) : NULL;
+    if (!p->alpha || !p->Cl || !p->Cd || (src->Cm && !p->Cm)) return -1;
+    memcpy(p->alpha, src->alpha, sizeof(double) * (size_t)p->n_alpha);
+    memcpy(p->Cl,    src->Cl,    sizeof(double) * (size_t)p->n_alpha);
+    memcpy(p->Cd,    src->Cd,    sizeof(double) * (size_t)p->n_alpha);
+    if (src->Cm) memcpy(p->Cm, src->Cm, sizeof(double) * (size_t)p->n_alpha);
+    p->alpha0   = src->alpha0;
+    p->Cl_alpha = src->Cl_alpha;
+    p->Cd0      = ua_compute_default_cd0(p);
+    return 0;
+}
+
+static inline void ua_polar_free(ua_polar *p) {
+    free(p->alpha); free(p->Cl); free(p->Cd); free(p->Cm);
+    free(p->f_st);  free(p->cl_fs);
+    memset(p, 0, sizeof *p);
+}
+
+/* ------------------------------------------------------------------ */
+/* Kinematics                                                          */
+/* ------------------------------------------------------------------ */
+
+/* UnsteadyAero.f90 Get_Alpha34, lines 3109-3117 */
+static inline double ua_get_alpha34(double vx, double vy, double omega, double d34_dist) {
+    double vx34 = vx + omega * d34_dist;
+    return atan2(vx34, vy);
+}
+
+/* UnsteadyAero.f90 Get_Tu, lines 3128-3134. Uses max(U, UA_u_min), not
+ * max(|U|, ...) -- ported exactly, including asymmetric strongly-negative-U
+ * behavior. */
+static inline double ua_get_tu(double U, double chord) {
+    double tu = chord / (2.0 * fmax(U, UA_U_MIN_C));
+    tu = fmin(tu, 50.0);
+    tu = fmax(tu, 0.001);
+    return tu;
+}
+
+/* UnsteadyAero.f90 UA_fixInputs: wrap alpha to (-pi,pi]; if |U| is too small,
+ * floor it (sign-preserving) and rebuild v_ac from (alpha,U). */
+typedef struct { double U, alpha, vx, vy; } ua_fixed_input;
+static inline ua_fixed_input ua_fix_inputs(const UA_DllElemInput *u) {
+    ua_fixed_input f;
+    f.alpha = ua_wrap_pi(u->alpha34);
+    f.U  = u->U;
+    f.vx = u->v_ac_x;
+    f.vy = u->v_ac_y;
+    if (fabs(f.U) < UA_U_MIN_C) {
+        f.U = copysign(UA_U_MIN_C, f.U);
+        f.vx = sin(f.alpha) * f.U;
+        f.vy = cos(f.alpha) * f.U;
+    }
+    return f;
+}
+
+/* ------------------------------------------------------------------ */
+/* ABI handshake helpers                                               */
+/* ------------------------------------------------------------------ */
+static inline int32_t ua_check_info_handshake(const UA_DllInfo *info, char *msg, int32_t msg_len) {
+    if (info->abi_version != UA_DLL_ABI_VERSION) {
+        if (msg && msg_len > 0)
+            snprintf(msg, (size_t)msg_len, "ABI %d != %d", info->abi_version, UA_DLL_ABI_VERSION);
+        return -1;
+    }
+    if (info->struct_size < (int32_t)sizeof(UA_DllInfo)) {
+        if (msg && msg_len > 0)
+            snprintf(msg, (size_t)msg_len, "ua_dll_getinfo: struct_size %d < %d",
+                     info->struct_size, (int32_t)sizeof(UA_DllInfo));
+        return -1;
+    }
+    return UA_DLL_OK;
+}
+
+static inline int32_t ua_check_init_handshake(const UA_DllInitInput *init, char *msg, int32_t msg_len) {
+    if (init->abi_version != UA_DLL_ABI_VERSION) {
+        if (msg && msg_len > 0)
+            snprintf(msg, (size_t)msg_len, "ua_dll_init: ABI %d != %d", init->abi_version, UA_DLL_ABI_VERSION);
+        return -1;
+    }
+    if (init->struct_size < (int32_t)sizeof(UA_DllInitInput)) {
+        if (msg && msg_len > 0)
+            snprintf(msg, (size_t)msg_len, "ua_dll_init: struct_size %d < %d",
+                     init->struct_size, (int32_t)sizeof(UA_DllInitInput));
+        return -1;
+    }
+    return UA_DLL_OK;
+}
+
+#endif /* UA_DLL_COMMON_H */

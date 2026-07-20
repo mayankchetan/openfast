@@ -472,6 +472,10 @@ ua_regression("ua_redfreq"                  "unsteadyaero")
 # Requires the ua_hgm example lib staged into the test run directory; see
 # stage_ua_dll_hgm custom target above this file's inclusion in CMakeLists.txt.
 ua_regression("ua_dll_hgm"                  "unsteadyaero")
+# ua_dll_oye: UA_Mod=9 acceptance case (reference Oye DLL vs built-in UA_Mod=6).
+# Requires the ua_oye example lib staged into the test run directory; see
+# stage_ua_dll_oye custom target.
+ua_regression("ua_dll_oye"                  "unsteadyaero")
 
 # BeamDyn regression tests
 bd_regression("bd_5MW_dynamic"               "beamdyn;dynamic")
