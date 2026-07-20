@@ -441,9 +441,16 @@ static inline int ua_build_septables_on_cn(ua_polar *p, double Cd0_for_cn) {
      * 1-BASED index kept for parity with the Fortran comments; array access
      * subtracts 1) */
     {
+        /* Tolerant comparisons: the documented source of prm.alphaLower/Upper
+         * is the built-in run's .UA.sum, which reports the POST-SNAP grid
+         * values (ComputeUA360_AttachedFlow overwrites UA_BL%alphaLower/Upper
+         * with p%alpha(iLower/iUpper)). A strict >= / <= then loses the tie to
+         * deg<->rad round-trip noise (~1e-9 rad) and lands one grid point
+         * inside. 1e-6 rad is far below any realistic polar spacing. */
+        const double snap_eps = 1e-6;
         int32_t iL = 0, iU = 0;
-        for (int32_t i = 0; i < n; i++) { if (p->alpha[i] >= p->prm.alphaLower) { iL = i + 1; break; } }
-        for (int32_t i = n - 1; i >= 0; i--) { if (p->alpha[i] <= p->prm.alphaUpper) { iU = i + 1; break; } }
+        for (int32_t i = 0; i < n; i++) { if (p->alpha[i] >= p->prm.alphaLower - snap_eps) { iL = i + 1; break; } }
+        for (int32_t i = n - 1; i >= 0; i--) { if (p->alpha[i] <= p->prm.alphaUpper + snap_eps) { iU = i + 1; break; } }
         if (iL < 1) iL = 1; if (iL > n - 1) iL = n - 1;
         if (iU < 2) iU = 2; if (iU > n)     iU = n;
         p->iLower = iL; p->iUpper = iU;
@@ -654,6 +661,7 @@ static inline int ua_polar_copy(ua_polar *p, const UA_DllPolar *src) {
 static inline void ua_polar_free(ua_polar *p) {
     free(p->alpha); free(p->Cl); free(p->Cd); free(p->Cm);
     free(p->f_st);  free(p->cl_fs);
+    free(p->cn);    free(p->cn_fa); free(p->cn_fs);
     memset(p, 0, sizeof *p);
 }
 

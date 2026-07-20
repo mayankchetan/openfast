@@ -480,6 +480,10 @@ ua_regression("ua_dll_oye"                  "unsteadyaero")
 # UA_Mod=7). Params (alpha1/alpha2/tc) come from ua_bv_params.txt; the case's
 # DU21_A17.dat adds RelThickness (required by the built-in BV model).
 ua_regression("ua_dll_bv"                   "unsteadyaero")
+# ua_dll_hgmv: UA_Mod=9 acceptance case (reference HGMV DLL vs built-in
+# UA_Mod=5). Params (alphaLower/alphaUpper/Cn1/Cn2/Cd0) mirror the built-in
+# run's .UA.sum; see ua_hgmv_params.txt.
+ua_regression("ua_dll_hgmv"                 "unsteadyaero")
 
 # BeamDyn regression tests
 bd_regression("bd_5MW_dynamic"               "beamdyn;dynamic")
