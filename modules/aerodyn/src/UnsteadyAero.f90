@@ -1205,6 +1205,12 @@ subroutine UA_ReInit_DLL( p, xd, m, AFInfo, AFIndx, ErrStat, ErrMsg )
    ! 2) replay the checkpointed internal state into that fresh ctx
    call UADll_Unpack(p, m, xd, ErrStat2, ErrMsg2)
       call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
+      if (ErrStat >= AbortErrLev) then
+         ! Unpack failed; tear down the fresh context to prevent leaks
+         call UADll_End(p, m, ErrStat2, ErrMsg2)
+         call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
+         return
+      end if
 
 end subroutine UA_ReInit_DLL
 !==============================================================================

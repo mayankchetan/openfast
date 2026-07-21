@@ -327,6 +327,21 @@ subroutine UADll_Init(p, InitInp, AFInfo, AFIndx, m, ErrStat, ErrMsg)
    call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
    if (ErrStat >= AbortErrLev) return
 
+   ! Validate pack size: must be non-negative and fit in IntKi
+   if (nBytes < 0_C_INT64_T) then
+      call SetErrStat(ErrID_Fatal, RoutineName//': UA DLL at '//trim(p%UA_DLL%FileName)// &
+                       ' returned negative pack size: '//trim(Num2LStr(int(nBytes,IntKi)))//' bytes.', &
+                       ErrStat, ErrMsg, RoutineName)
+      return
+   end if
+   if (nBytes > int(huge(1_IntKi), C_INT64_T)) then
+      call SetErrStat(ErrID_Fatal, RoutineName//': UA DLL at '//trim(p%UA_DLL%FileName)// &
+                       ' returned pack size exceeding maximum addressable: '// &
+                       trim(Num2LStr(int(nBytes,IntKi)))//' bytes (max '// &
+                       trim(Num2LStr(huge(1_IntKi)))//' bytes).', ErrStat, ErrMsg, RoutineName)
+      return
+   end if
+
    ! Allocate temporary blob with TARGET attribute for C_LOC
    if (allocated(blobTemp)) deallocate(blobTemp)
    call AllocAry(blobTemp, int(nBytes,IntKi), 'blobTemp', ErrStat2, ErrMsg2)
@@ -339,6 +354,16 @@ subroutine UADll_Init(p, InitInp, AFInfo, AFIndx, m, ErrStat, ErrMsg)
       rc = fPack(m%UA_DLL_ctx, C_LOC(blobTemp(1)), nBytes, cmsg, int(MSGLEN,C_INT32_T))
       call SetFromDllRet(rc, cmsg, RoutineName//'(pack_write)', ErrStat2, ErrMsg2)
       call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
+      if (ErrStat >= AbortErrLev) return
+
+      ! Verify written size matches queried size
+      if (nBytes /= int(size(blobTemp), C_INT64_T)) then
+         call SetErrStat(ErrID_Fatal, RoutineName//': UA DLL at '//trim(p%UA_DLL%FileName)// &
+                          ' pack write size mismatch: queried '//trim(Num2LStr(int(nBytes,IntKi)))// &
+                          ' bytes but wrote '//trim(Num2LStr(int(size(blobTemp),IntKi)))//' bytes.', &
+                          ErrStat, ErrMsg, RoutineName)
+         return
+      end if
    end if
 
    ! Copy temporary blob to parameter
@@ -489,6 +514,21 @@ subroutine UADll_Pack(p, m, xd, ErrStat, ErrMsg)
    call SetFromDllRet(rc, cmsg, RoutineName//'(size)', ErrStat, ErrMsg)
    if (ErrStat >= AbortErrLev) return
 
+   ! Validate pack size: must be non-negative and fit in IntKi
+   if (nBytes < 0_C_INT64_T) then
+      call SetErrStat(ErrID_Fatal, RoutineName//': UA DLL at '//trim(p%UA_DLL%FileName)// &
+                       ' returned negative pack size: '//trim(Num2LStr(int(nBytes,IntKi)))//' bytes.', &
+                       ErrStat, ErrMsg, RoutineName)
+      return
+   end if
+   if (nBytes > int(huge(1_IntKi), C_INT64_T)) then
+      call SetErrStat(ErrID_Fatal, RoutineName//': UA DLL at '//trim(p%UA_DLL%FileName)// &
+                       ' returned pack size exceeding maximum addressable: '// &
+                       trim(Num2LStr(int(nBytes,IntKi)))//' bytes (max '// &
+                       trim(Num2LStr(huge(1_IntKi)))//' bytes).', ErrStat, ErrMsg, RoutineName)
+      return
+   end if
+
    if (allocated(xd%UA_DLL_blob)) deallocate(xd%UA_DLL_blob)
    call AllocAry(xd%UA_DLL_blob, int(nBytes,IntKi), 'xd%UA_DLL_blob', ErrStat2, ErrMsg2)
    call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
@@ -500,6 +540,16 @@ subroutine UADll_Pack(p, m, xd, ErrStat, ErrMsg)
       rc = f(m%UA_DLL_ctx, C_LOC(xd%UA_DLL_blob(1)), nBytes, cmsg, int(MSGLEN,C_INT32_T))
       call SetFromDllRet(rc, cmsg, RoutineName//'(write)', ErrStat2, ErrMsg2)
       call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
+      if (ErrStat >= AbortErrLev) return
+
+      ! Verify written size matches queried size
+      if (nBytes /= int(size(xd%UA_DLL_blob), C_INT64_T)) then
+         call SetErrStat(ErrID_Fatal, RoutineName//': UA DLL at '//trim(p%UA_DLL%FileName)// &
+                          ' pack write size mismatch: queried '//trim(Num2LStr(int(nBytes,IntKi)))// &
+                          ' bytes but wrote '//trim(Num2LStr(int(size(xd%UA_DLL_blob),IntKi)))//' bytes.', &
+                          ErrStat, ErrMsg, RoutineName)
+         return
+      end if
    end if
 
 end subroutine UADll_Pack
