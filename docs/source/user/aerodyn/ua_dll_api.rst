@@ -150,6 +150,46 @@ already supports multiple tables per airfoil via ``polar_id`` (a separate
    array, including derived per-polar tables it builds from them; see
    `Worked example: the reference HGM DLL`_.
 
+
+Pointer and ownership semantics
+--------------------------------
+
+The ABI's lifetime and ownership model is minimalist by design: OpenFAST passes
+read-only pointers into ``ua_dll_init``, the DLL deep-copies what it needs into
+``ctx``, and from that point onward the DLL owns everything inside ``ctx``.
+
+**Init input pointers**: Every pointer in ``UA_DllInitInput`` (``chord``,
+``polar_id``, ``polars``, and the array pointers inside each ``UA_DllPolar``)
+is valid **only for the duration of the** ``ua_dll_init`` **call**. OpenFAST
+may release or reuse the backing memory immediately after ``ua_dll_init``
+returns; a DLL must never access these pointers after ``init`` completes.
+
+**DLL context ownership**: The opaque ``ctx`` returned by ``ua_dll_init`` and
+threaded through all subsequent calls is wholly owned by the DLL. OpenFAST does
+not attempt to understand or modify its contents; it only passes the pointer
+through. The DLL is responsible for allocating ``ctx`` in ``init``, keeping it
+alive across ``update``/``output`` calls, serializing/deserializing it in
+``pack``/``unpack``, and deallocating it in ``end``.
+
+**Checkpoint blob ownership**: The ``ua_dll_pack`` output blob (a buffer the DLL
+fills in) is opaque to OpenFAST and embedded verbatim in the checkpoint file.
+OpenFAST does not interpret or modify it, only stores and restores it; the DLL
+owns the encoding and must ensure ``pack`` followed by ``unpack`` round-trips
+exactly. The blob is stored and restored by OpenFAST's generic DLLTypePack
+machinery alongside the DLL's file path, so the DLL does not need to manage its
+own checkpoint storage.
+
+**Known issue (registry-level)**: The generated Fortran ``copy`` and ``destroy``
+routines in the registry create an aliasing hazard between the ``UA_DLL_ctx``
+handle (MiscVarType) and the ``UA_DLL`` handle (ParameterType, a DLL_Type). This
+matches a standing pattern in ServoDyn's ``DLL_Trgt`` (see
+``ServoDyn_Types.f90:4103``). When a parameter set is copied, both handles
+reference the same underlying shared library, and the generated ``destroy``
+routine closes it; destroying a copy can therefore close the handle while other
+contexts still need it. This is accepted-but-not-patched, pending upstream
+discussion of refcounting or non-copyable semantics in the registry generator.
+
+
 ``UA_DllElemInput`` -- per-element, per-call-endpoint input (hot path, no
 version fields):
 

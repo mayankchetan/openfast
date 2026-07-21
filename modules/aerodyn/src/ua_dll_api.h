@@ -72,6 +72,11 @@ typedef struct UA_DllInitInput {
     const char *param_str;     /* UADLLParamFile string from the input file (may be "");
                                   intended use: path to the DLL's own config/weights file  */
     int32_t param_len;         /* strlen(param_str)                                        */
+    /* IMPORTANT: Every pointer in this struct (chord, polar_id, polars, and array
+       pointers inside each UA_DllPolar) is valid only for the duration of the
+       ua_dll_init call. OpenFAST does not guarantee backing memory survives after
+       ua_dll_init returns. A DLL that needs this data later MUST deep-copy it into
+       its own context (ctx). See the reference implementation (hgm_dll.c) for examples. */
 } UA_DllInitInput;
 
 typedef struct UA_DllElemInput {
