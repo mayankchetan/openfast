@@ -291,7 +291,8 @@ int32_t ua_dll_output(void *ctx, double t, const UA_DllElemInput *u, int32_t n_e
 
 int32_t ua_dll_pack(void *ctx, unsigned char *buf, int64_t *n_bytes, char *msg, int32_t msg_len) {
     Ctx *c = (Ctx *)ctx;
-    int64_t needed = (int64_t)sizeof(int32_t) + (int64_t)c->n_elem * (int64_t)sizeof(double);
+    /* Pack format: version byte (2) + n_elem (int32) + for each elem: x4 (double) + initialized flag (1 byte) */
+    int64_t needed = 1 + (int64_t)sizeof(int32_t) + (int64_t)c->n_elem * ((int64_t)sizeof(double) + 1);
     if (buf == NULL) {
         *n_bytes = needed;
         return UA_DLL_OK;
@@ -302,11 +303,19 @@ int32_t ua_dll_pack(void *ctx, unsigned char *buf, int64_t *n_bytes, char *msg, 
         return -1;
     }
     unsigned char *p = buf;
+    /* Write version byte */
+    unsigned char version = 2;
+    memcpy(p, &version, 1); p += 1;
+    /* Write n_elem */
     int32_t n = c->n_elem;
     memcpy(p, &n, sizeof(int32_t)); p += sizeof(int32_t);
+    /* Write each element's state and initialized flag */
     for (int32_t i = 0; i < c->n_elem; i++) {
         memcpy(p, &c->e[i].x4, sizeof(double));
         p += sizeof(double);
+        unsigned char init_flag = (unsigned char)(c->e[i].initialized ? 1 : 0);
+        memcpy(p, &init_flag, 1);
+        p += 1;
     }
     *n_bytes = needed;
     (void)msg; (void)msg_len;
@@ -315,23 +324,36 @@ int32_t ua_dll_pack(void *ctx, unsigned char *buf, int64_t *n_bytes, char *msg, 
 
 int32_t ua_dll_unpack(void *ctx, const unsigned char *buf, int64_t n_bytes, char *msg, int32_t msg_len) {
     Ctx *c = (Ctx *)ctx;
-    int64_t expected = (int64_t)sizeof(int32_t) + (int64_t)c->n_elem * (int64_t)sizeof(double);
+    /* Expected format: version byte (2) + n_elem (int32) + for each elem: x4 (double) + initialized flag (1 byte) */
+    int64_t expected = 1 + (int64_t)sizeof(int32_t) + (int64_t)c->n_elem * ((int64_t)sizeof(double) + 1);
     if (n_bytes != expected) {
         snprintf(msg, (size_t)msg_len, "ua_dll_unpack: size mismatch (%lld != %lld)",
                  (long long)n_bytes, (long long)expected);
         return -1;
     }
     const unsigned char *p = buf;
+    /* Read and validate version byte */
+    unsigned char version;
+    memcpy(&version, p, 1); p += 1;
+    if (version != 2) {
+        snprintf(msg, (size_t)msg_len, "ua_dll_unpack: stale blob (version %d, expected 2)", version);
+        return -1;
+    }
+    /* Read n_elem */
     int32_t n;
     memcpy(&n, p, sizeof(int32_t)); p += sizeof(int32_t);
     if (n != c->n_elem) {
         snprintf(msg, (size_t)msg_len, "ua_dll_unpack: n_elem mismatch (%d != %d)", n, c->n_elem);
         return -1;
     }
+    /* Read each element's state and initialized flag */
     for (int32_t i = 0; i < c->n_elem; i++) {
         memcpy(&c->e[i].x4, p, sizeof(double));
         p += sizeof(double);
-        c->e[i].initialized = 1; /* restart implies steady-state init already happened */
+        unsigned char init_flag;
+        memcpy(&init_flag, p, 1);
+        p += 1;
+        c->e[i].initialized = (init_flag ? 1 : 0);  /* restore the initialized flag from the blob */
     }
     return UA_DLL_OK;
 }
