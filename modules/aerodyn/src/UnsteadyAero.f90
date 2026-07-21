@@ -3797,6 +3797,11 @@ subroutine UA_CalcOutput( i, j, t, u_in, p, x, xd, OtherState, AFInfo, y, misc, 
       y%Cd = real(misc%UA_DLL_y(4,iElemDLL), ReKi)
       y%Cm = real(misc%UA_DLL_y(5,iElemDLL), ReKi)
 
+      ! now check if we should have turned off UA, and modify outputs accordingly (with linear combination of steady outputs)
+      ! (same blend the built-in models apply; the DLL stays UACutout-agnostic by design)
+      call UA_BlendSteady(u, p, AFInfo, y, misc%FirstWarn_UA_off, misc%weight(i,j), ErrStat2, ErrMsg2)
+         call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
+
    elseif (p%UAMod == UA_HGM .or. p%UAMod == UA_HGMV .or. p%UAMod == UA_OYE .or. p%UAMod == UA_HGMV360) then
       ! --- CalcOutput State Space models
       x_in = x%element(i,j)
