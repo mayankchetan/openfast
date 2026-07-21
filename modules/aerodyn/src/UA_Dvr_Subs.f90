@@ -36,6 +36,7 @@ module UA_Dvr_Subs
       integer         :: IntegrationMethod ! State integration method (1=RK4,2=AB4,3=ABM4,4=BDF2); optional input line, defaults to UA_Method_ABM4 (3) for back-compat
       character(1024) :: UADLLFileName   ! Path to user UA dynamic library [used only when UAMod=9]
       character(1024) :: UADLLParamFile  ! Parameter string passed to the UA DLL init [used only when UAMod=9]
+      real(DbKi)      :: ReInitTime = -1.0_DbKi  ! Time at which to call UA_ReInit (optional line, defaults to -1 = disabled)
       logical         :: UseCm
       character(1024) :: AirFoil1
       real(ReKi)      :: Chord
@@ -255,6 +256,15 @@ subroutine ReadDriverInputFile( FileName, InitInp, ErrStat, ErrMsg )
       ! NOT resolved with PriPath since the DLL, not the driver, interprets it.
       call ParseVar(FI, iLine, 'UADLLParamFile', InitInp%UADLLParamFile, errStat2, errMsg2, UnEcho); if(Failed()) return
    endif
+   ! ReInitTime - optional line (time at which to call UA_ReInit). Older driver input files lack it entirely,
+   ! so on a name-mismatch (we've landed on the next section's line already) default to -1.0 (disabled), matching
+   ! this driver's historical behavior, and leave iLine untouched for the next parse.
+   call ParseVar(FI, iLine, 'ReInitTime', InitInp%ReInitTime, errStat2, errMsg2, UnEcho)
+   if (ErrStat2 >= AbortErrLev) then
+      InitInp%ReInitTime = -1.0_DbKi
+      errStat2 = ErrID_None
+      errMsg2  = ''
+   end if
 
    ! --- AIRFOIL PROPERTIES section
    call ParseCom(FI, iLine, Line                        , errStat2, errMsg2, UnEcho); if(Failed()) return

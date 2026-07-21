@@ -216,6 +216,7 @@ typedef   ^                            ^                             IntKi      
 typedef   ^                            ^                             INTEGER                  integrationMethod               -             3         -        "method to integrate states"    -
 typedef   ^                            ParameterType                 DLL_Type                 UA_DLL                          -             -         -        "Handle to user UA DLL (UA_Mod=9)"    -
 typedef   ^                            ^                             CHARACTER(1024)          UA_DLL_ParamFile                -             -         -        "Param string handed to the DLL"    -
+typedef   ^                            ^                             B1Ki                     UA_DLL_blob0          {:}     -         -        "Packed DLL state captured immediately after ua_dll_init (pristine); replayed by UA_ReInit" -
 
 # ..... Inputs ....................................................................................................................
 # Define inputs that are contained on the mesh here:

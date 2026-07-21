@@ -234,6 +234,7 @@ IMPLICIT NONE
     INTEGER(IntKi)  :: integrationMethod = 3      !< method to integrate states [-]
     TYPE(DLL_Type)  :: UA_DLL      !< Handle to user UA DLL (UA_Mod=9) [-]
     CHARACTER(1024)  :: UA_DLL_ParamFile      !< Param string handed to the DLL [-]
+    INTEGER(B1Ki) , DIMENSION(:), ALLOCATABLE  :: UA_DLL_blob0      !< Packed DLL state captured immediately after ua_dll_init (pristine); replayed by UA_ReInit [-]
   END TYPE UA_ParameterType
 ! =======================
 ! =========  UA_InputType  =======
@@ -2050,6 +2051,18 @@ subroutine UA_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
    DstParamData%integrationMethod = SrcParamData%integrationMethod
    DstParamData%UA_DLL = SrcParamData%UA_DLL
    DstParamData%UA_DLL_ParamFile = SrcParamData%UA_DLL_ParamFile
+   if (allocated(SrcParamData%UA_DLL_blob0)) then
+      LB(1:1) = lbound(SrcParamData%UA_DLL_blob0)
+      UB(1:1) = ubound(SrcParamData%UA_DLL_blob0)
+      if (.not. allocated(DstParamData%UA_DLL_blob0)) then
+         allocate(DstParamData%UA_DLL_blob0(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%UA_DLL_blob0.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%UA_DLL_blob0 = SrcParamData%UA_DLL_blob0
+   end if
 end subroutine
 
 subroutine UA_DestroyParam(ParamData, ErrStat, ErrMsg)
@@ -2072,6 +2085,9 @@ subroutine UA_DestroyParam(ParamData, ErrStat, ErrMsg)
    end if
    call FreeDynamicLib( ParamData%UA_DLL, ErrStat2, ErrMsg2)
    call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
+   if (allocated(ParamData%UA_DLL_blob0)) then
+      deallocate(ParamData%UA_DLL_blob0)
+   end if
 end subroutine
 
 subroutine UA_PackParam(RF, Indata)
@@ -2102,6 +2118,7 @@ subroutine UA_PackParam(RF, Indata)
    call RegPack(RF, InData%integrationMethod)
    call DLLTypePack(RF, InData%UA_DLL) 
    call RegPack(RF, InData%UA_DLL_ParamFile)
+   call RegPackAlloc(RF, InData%UA_DLL_blob0)
    if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
@@ -2136,6 +2153,7 @@ subroutine UA_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%integrationMethod); if (RegCheckErr(RF, RoutineName)) return
    call DLLTypeUnpack(RF, OutData%UA_DLL) ! UA_DLL 
    call RegUnpack(RF, OutData%UA_DLL_ParamFile); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%UA_DLL_blob0); if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
 subroutine UA_CopyInput(SrcInputData, DstInputData, CtrlCode, ErrStat, ErrMsg)

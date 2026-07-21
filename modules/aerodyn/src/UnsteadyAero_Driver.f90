@@ -36,6 +36,7 @@ program UnsteadyAero_Driver
    
    real(DbKi)  :: t, tnext
    integer     :: i, j, n, iu
+   logical     :: ReInitFlag = .False.           ! Track whether UA_ReInit has been called at ReInitTime
 
    ! --- All Data
    type(Dvr_Data)         :: dvr
@@ -173,6 +174,13 @@ program UnsteadyAero_Driver
          iu             = 2                ! Index 2 is t
          dvr%uTimes(iu) = (n  -1)*dvr%p%dt ! t
          t              = dvr%uTimes(iu)   ! t(2)= t
+         ! Check if ReInitTime has been reached
+         if (dvr%p%ReInitTime >= 0.0_DbKi .and. t >= dvr%p%ReInitTime .and. .not. ReInitFlag) then
+            call WrScr(' Calling UA_ReInit at t='//trim(num2lstr(t)))
+            call UA_ReInit(dvr%UA_p, dvr%UA_x, dvr%UA_xd, dvr%UA_OtherState, dvr%UA_m, errStat, errMsg)
+            call checkError()
+            ReInitFlag = .True.
+         end if
          ! --- Calc Outputs at t
          ! Use existing states to compute the outputs
          call DLL_CalcOutput_1(t, dvr%UA_u(iu))
@@ -239,8 +247,16 @@ program UnsteadyAero_Driver
      
          ! first value of uTimes/u contain inputs at t+dt
          call setUAinputsAlphaSim(n+1,  dvr%UA_u(1), dvr%uTimes(1), dvr%p, dvr%m, errStat, errMsg); call checkError()
-           
+
          t = dvr%uTimes(2)
+
+         ! Check if ReInitTime has been reached
+         if (dvr%p%ReInitTime >= 0.0_DbKi .and. t >= dvr%p%ReInitTime .and. .not. ReInitFlag) then
+            call WrScr(' Calling UA_ReInit at t='//trim(num2lstr(t)))
+            call UA_ReInit(dvr%UA_p, dvr%UA_x, dvr%UA_xd, dvr%UA_OtherState, dvr%UA_m, errStat, errMsg)
+            call checkError()
+            ReInitFlag = .True.
+         end if
 
          ! Use existing states to compute the outputs
          call DLL_CalcOutput_1(t, dvr%UA_u(2))

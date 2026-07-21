@@ -1082,7 +1082,13 @@ subroutine UA_ReInit( p, x, xd, OtherState, m, ErrStat, ErrMsg )
       OtherState%activeD      = .False.
 
    elseif (p%UAMod == UA_DLL) then
-      ! nothing to reinitialize here; DLL state (if any) is established by UADll_Init
+      ! Restore the pristine post-init DLL state captured at UADll_Init, so ReInit
+      ! resets the external model exactly like the built-in state zeroing above.
+      ! Only restore if blob0 has been captured (during mid-run ReInit, not initial Init)
+      if (allocated(p%UA_DLL_blob0) .and. size(p%UA_DLL_blob0) > 0) then
+         call UnpackDllBlob(p, m, p%UA_DLL_blob0, ErrStat2, ErrMsg2)
+         call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
+      end if
    else
       OtherState%sigma1    = 1.0_ReKi
       OtherState%sigma1c   = 1.0_ReKi

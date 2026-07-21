@@ -8,7 +8,7 @@ module UA_Dll
    implicit none
    private
    public :: UADll_Load, UADll_Init, UADll_UpdateStates, UADll_CalcOutput, &
-             UADll_Pack, UADll_Unpack, UADll_End
+             UADll_Pack, UADll_Unpack, UnpackDllBlob, UADll_End
 
    integer(C_INT32_T), parameter :: UA_DLL_ABI_VERSION = 1
    integer(IntKi),     parameter :: MSGLEN = 1024
@@ -151,6 +151,7 @@ subroutine UADll_Init(p, InitInp, AFInfo, AFIndx, m, ErrStat, ErrMsg)
 
    procedure(ua_getinfo_f), pointer :: fGetInfo
    procedure(ua_init_f),    pointer :: fInit
+   procedure(ua_pack_f),    pointer :: fPack
    type(UA_DllInfo_C)                          :: info
    type(UA_DllInitInput_C)                     :: ini
    type(UA_DllPolar_C),  allocatable, target   :: dll_polars(:)
@@ -158,8 +159,10 @@ subroutine UADll_Init(p, InitInp, AFInfo, AFIndx, m, ErrStat, ErrMsg)
    integer(C_INT32_T),   allocatable, target   :: polarIdBuf(:)
    character(kind=C_CHAR), allocatable, target :: paramBuf(:)
    type(DllRealVec),     allocatable, target   :: alphaVecs(:), clVecs(:), cdVecs(:), cmVecs(:)
+   integer(B1Ki),        allocatable, target   :: blobTemp(:)  ! temporary for C_LOC
    character(kind=C_CHAR) :: cmsg(MSGLEN)
    integer(C_INT32_T)     :: rc
+   integer(C_INT64_T)     :: nBytes
    integer(IntKi)         :: nElem, nPolars, i, j, iElem, k, n_alpha, iChar
    integer(IntKi)         :: ErrStat2
    character(ErrMsgLen)   :: ErrMsg2
@@ -309,6 +312,43 @@ subroutine UADll_Init(p, InitInp, AFInfo, AFIndx, m, ErrStat, ErrMsg)
    call SetFromDllRet(rc, cmsg, RoutineName//'(init)', ErrStat2, ErrMsg2)
    call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
    if (ErrStat >= AbortErrLev) return
+
+   !--------------------------------------------------------------
+   ! 6) Capture pristine DLL state into p%UA_DLL_blob0 for UA_ReInit
+   !    (replicate the UADll_Pack pattern: size query, allocate, fill)
+   !--------------------------------------------------------------
+   call C_F_PROCPOINTER(p%UA_DLL%ProcAddr(5), fPack)
+
+   ! call 1: size query (buf = NULL)
+   nBytes = 0_C_INT64_T
+   cmsg(1) = C_NULL_CHAR
+   rc = fPack(m%UA_DLL_ctx, C_NULL_PTR, nBytes, cmsg, int(MSGLEN,C_INT32_T))
+   call SetFromDllRet(rc, cmsg, RoutineName//'(pack_size)', ErrStat2, ErrMsg2)
+   call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
+   if (ErrStat >= AbortErrLev) return
+
+   ! Allocate temporary blob with TARGET attribute for C_LOC
+   if (allocated(blobTemp)) deallocate(blobTemp)
+   call AllocAry(blobTemp, int(nBytes,IntKi), 'blobTemp', ErrStat2, ErrMsg2)
+   call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
+   if (ErrStat >= AbortErrLev) return
+
+   ! call 2: write into the now-allocated blob
+   if (nBytes > 0_C_INT64_T) then
+      cmsg(1) = C_NULL_CHAR
+      rc = fPack(m%UA_DLL_ctx, C_LOC(blobTemp(1)), nBytes, cmsg, int(MSGLEN,C_INT32_T))
+      call SetFromDllRet(rc, cmsg, RoutineName//'(pack_write)', ErrStat2, ErrMsg2)
+      call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
+   end if
+
+   ! Copy temporary blob to parameter
+   if (allocated(p%UA_DLL_blob0)) deallocate(p%UA_DLL_blob0)
+   call AllocAry(p%UA_DLL_blob0, int(nBytes,IntKi), 'p%UA_DLL_blob0', ErrStat2, ErrMsg2)
+   call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
+   if (ErrStat >= AbortErrLev) return
+   if (nBytes > 0_C_INT64_T) then
+      p%UA_DLL_blob0 = blobTemp
+   end if
 
 end subroutine UADll_Init
 
@@ -494,6 +534,37 @@ subroutine UADll_Unpack(p, m, xd, ErrStat, ErrMsg)
    call SetFromDllRet(rc, cmsg, RoutineName, ErrStat, ErrMsg)
 
 end subroutine UADll_Unpack
+
+!> Internal helper: restores DLL state from a packed blob (B1Ki allocatable array).
+!! Used by UA_ReInit to restore the pristine post-init state (p%UA_DLL_blob0).
+subroutine UnpackDllBlob(p, m, blob, ErrStat, ErrMsg)
+   type(UA_ParameterType),     intent(in   ) :: p
+   type(UA_MiscVarType),       intent(inout) :: m
+   integer(B1Ki),  allocatable, intent(in   ), target :: blob(:)
+   integer(IntKi),             intent(  out) :: ErrStat
+   character(*),               intent(  out) :: ErrMsg
+
+   character(*), parameter :: RoutineName = 'UnpackDllBlob'
+   procedure(ua_unpack_f), pointer :: f
+   character(kind=C_CHAR) :: cmsg(MSGLEN)
+   integer(C_INT32_T) :: rc
+   integer(C_INT64_T) :: nBytes
+
+   ErrStat = ErrID_None
+   ErrMsg  = ''
+
+   call C_F_PROCPOINTER(p%UA_DLL%ProcAddr(6), f)
+
+   cmsg(1) = C_NULL_CHAR
+   if (allocated(blob) .and. size(blob) > 0) then
+      nBytes = int(size(blob), C_INT64_T)
+      rc = f(m%UA_DLL_ctx, C_LOC(blob(1)), nBytes, cmsg, int(MSGLEN,C_INT32_T))
+   else
+      rc = f(m%UA_DLL_ctx, C_NULL_PTR, 0_C_INT64_T, cmsg, int(MSGLEN,C_INT32_T))
+   end if
+   call SetFromDllRet(rc, cmsg, RoutineName, ErrStat, ErrMsg)
+
+end subroutine UnpackDllBlob
 
 !> Tears down the DLL-side context (if any) and unloads the library.
 subroutine UADll_End(p, m, ErrStat, ErrMsg)
