@@ -22,6 +22,17 @@
                                          the calls; it only signals (informationally) that
                                          the DLL's own restart fidelity may be incomplete. */
 
+/* Symbol visibility: MSVC exports nothing from a SHARED target by default, so DLL
+ * implementations must mark the seven entry points. Building an implementation:
+ * define UA_DLL_BUILD before including this header (the example CMakeLists do). */
+#if defined(_WIN32) && defined(UA_DLL_BUILD)
+#  define UA_DLL_EXPORT __declspec(dllexport)
+#elif defined(__GNUC__)
+#  define UA_DLL_EXPORT __attribute__((visibility("default")))
+#else
+#  define UA_DLL_EXPORT
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -81,34 +92,34 @@ typedef struct UA_DllElemOutput {
  * Every call: msg is a caller-owned buffer of msg_len bytes for a
  * null-terminated diagnostic on warning/fatal returns.                  */
 
-int32_t ua_dll_getinfo(UA_DllInfo *info, char *msg, int32_t msg_len);
+UA_DLL_EXPORT int32_t ua_dll_getinfo(UA_DllInfo *info, char *msg, int32_t msg_len);
 
-int32_t ua_dll_init(const UA_DllInitInput *init, void **ctx,
+UA_DLL_EXPORT int32_t ua_dll_init(const UA_DllInitInput *init, void **ctx,
                     char *msg, int32_t msg_len);
 
 /* Advance ALL element states from t to t+dt. u_t and u_tp1 are the inputs
  * at the interval endpoints (n_elem entries each; OpenFAST provides both
  * so models may use any quadrature over the interval).                   */
-int32_t ua_dll_update(void *ctx, double t, int64_t step,
+UA_DLL_EXPORT int32_t ua_dll_update(void *ctx, double t, int64_t step,
                       const UA_DllElemInput *u_t,
                       const UA_DllElemInput *u_tp1,
                       int32_t n_elem, char *msg, int32_t msg_len);
 
 /* Outputs at time t for current states. MUST NOT modify ctx state.      */
-int32_t ua_dll_output(void *ctx, double t,
+UA_DLL_EXPORT int32_t ua_dll_output(void *ctx, double t,
                       const UA_DllElemInput *u, int32_t n_elem,
                       UA_DllElemOutput *y, char *msg, int32_t msg_len);
 
 /* Serialize state. Call with buf=NULL to query required size in *n_bytes;
  * second call with an allocated buf writes it.                           */
-int32_t ua_dll_pack(void *ctx, unsigned char *buf, int64_t *n_bytes,
+UA_DLL_EXPORT int32_t ua_dll_pack(void *ctx, unsigned char *buf, int64_t *n_bytes,
                     char *msg, int32_t msg_len);
 
 /* Restore state (ctx already created by ua_dll_init on the restarted run) */
-int32_t ua_dll_unpack(void *ctx, const unsigned char *buf, int64_t n_bytes,
+UA_DLL_EXPORT int32_t ua_dll_unpack(void *ctx, const unsigned char *buf, int64_t n_bytes,
                       char *msg, int32_t msg_len);
 
-int32_t ua_dll_end(void *ctx, char *msg, int32_t msg_len);
+UA_DLL_EXPORT int32_t ua_dll_end(void *ctx, char *msg, int32_t msg_len);
 
 #ifdef __cplusplus
 }

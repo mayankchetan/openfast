@@ -379,7 +379,7 @@ static void free_ctx(Ctx *c) {
 /* ABI entry points                                                    */
 /* ------------------------------------------------------------------ */
 
-int32_t ua_dll_getinfo(UA_DllInfo *info, char *msg, int32_t msg_len) {
+UA_DLL_EXPORT int32_t ua_dll_getinfo(UA_DllInfo *info, char *msg, int32_t msg_len) {
     if (info->abi_version != UA_DLL_ABI_VERSION) {
         snprintf(msg, (size_t)msg_len, "ABI %d != %d", info->abi_version, UA_DLL_ABI_VERSION);
         return -1;
@@ -398,7 +398,7 @@ int32_t ua_dll_getinfo(UA_DllInfo *info, char *msg, int32_t msg_len) {
     return UA_DLL_OK;
 }
 
-int32_t ua_dll_init(const UA_DllInitInput *init, void **ctx, char *msg, int32_t msg_len) {
+UA_DLL_EXPORT int32_t ua_dll_init(const UA_DllInitInput *init, void **ctx, char *msg, int32_t msg_len) {
     if (init->abi_version != UA_DLL_ABI_VERSION) {
         snprintf(msg, (size_t)msg_len, "ua_dll_init: ABI %d != %d", init->abi_version, UA_DLL_ABI_VERSION);
         return -1;
@@ -472,7 +472,7 @@ int32_t ua_dll_init(const UA_DllInitInput *init, void **ctx, char *msg, int32_t 
     return UA_DLL_OK;
 }
 
-int32_t ua_dll_update(void *ctx, double t, int64_t step,
+UA_DLL_EXPORT int32_t ua_dll_update(void *ctx, double t, int64_t step,
                        const UA_DllElemInput *u_t, const UA_DllElemInput *u_tp1,
                        int32_t n_elem, char *msg, int32_t msg_len) {
     Ctx *c = (Ctx *)ctx;
@@ -535,7 +535,7 @@ int32_t ua_dll_update(void *ctx, double t, int64_t step,
     return UA_DLL_OK;
 }
 
-int32_t ua_dll_output(void *ctx, double t, const UA_DllElemInput *u, int32_t n_elem,
+UA_DLL_EXPORT int32_t ua_dll_output(void *ctx, double t, const UA_DllElemInput *u, int32_t n_elem,
                        UA_DllElemOutput *y, char *msg, int32_t msg_len) {
     Ctx *c = (Ctx *)ctx;
     (void)t;
@@ -566,7 +566,7 @@ int32_t ua_dll_output(void *ctx, double t, const UA_DllElemInput *u, int32_t n_e
     return UA_DLL_OK;
 }
 
-int32_t ua_dll_pack(void *ctx, unsigned char *buf, int64_t *n_bytes, char *msg, int32_t msg_len) {
+UA_DLL_EXPORT int32_t ua_dll_pack(void *ctx, unsigned char *buf, int64_t *n_bytes, char *msg, int32_t msg_len) {
     Ctx *c = (Ctx *)ctx;
     (void)msg; (void)msg_len;
     /* Pack format: version byte (3) + n_elem (int32) + for each elem: 4 doubles (x[4]) + initialized flag (1 byte) */
@@ -599,7 +599,7 @@ int32_t ua_dll_pack(void *ctx, unsigned char *buf, int64_t *n_bytes, char *msg, 
     return UA_DLL_OK;
 }
 
-int32_t ua_dll_unpack(void *ctx, const unsigned char *buf, int64_t n_bytes, char *msg, int32_t msg_len) {
+UA_DLL_EXPORT int32_t ua_dll_unpack(void *ctx, const unsigned char *buf, int64_t n_bytes, char *msg, int32_t msg_len) {
     Ctx *c = (Ctx *)ctx;
     /* Expected format: version byte (3) + n_elem (int32) + for each elem: 4 doubles (x[4]) + initialized flag (1 byte) */
     int64_t expected = 1 + (int64_t)sizeof(int32_t) + (int64_t)c->n_elem * (4 * (int64_t)sizeof(double) + 1);
@@ -635,7 +635,7 @@ int32_t ua_dll_unpack(void *ctx, const unsigned char *buf, int64_t n_bytes, char
     return UA_DLL_OK;
 }
 
-int32_t ua_dll_end(void *ctx, char *msg, int32_t msg_len) {
+UA_DLL_EXPORT int32_t ua_dll_end(void *ctx, char *msg, int32_t msg_len) {
     (void)msg; (void)msg_len;
     free_ctx((Ctx *)ctx);
     return UA_DLL_OK;
