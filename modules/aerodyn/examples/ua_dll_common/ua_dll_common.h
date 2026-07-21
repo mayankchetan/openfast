@@ -248,49 +248,60 @@ static inline int ua_params_parse(const char *param_str, int32_t param_len,
             char *hash = strchr(line, '#');
             if (hash) *hash = '\0';
             char *toks = line;
-            char *key = ua_strtok(&toks, " \t");
-            if (!key) continue;
-            if (ua_params_key_eq(key, "end")) {
-                cur = NULL;
-                continue;
-            }
-            char *valstr = ua_strtok(&toks, " \t");
-            if (!valstr) {
-                if (n_warn && pass == 0) (*n_warn)++;
-                continue;
-            }
-            if (ua_params_key_eq(key, "polar")) {
+            /* Process multiple key/value pairs per line (loop until line exhausted) */
+            char *key;
+            while ((key = ua_strtok(&toks, " \t")) != NULL) {
+                if (ua_params_key_eq(key, "end")) {
+                    cur = NULL;
+                    continue;  /* Continue parsing more pairs on this line */
+                }
+                char *valstr = ua_strtok(&toks, " \t");
+                if (!valstr) {
+                    if (n_warn && pass == 0) (*n_warn)++;
+                    break;  /* No value for this key; stop processing this line */
+                }
+                if (ua_params_key_eq(key, "polar")) {
+                    char *endp = NULL;
+                    long id = strtol(valstr, &endp, 10);
+                    if (endp == valstr || *endp != '\0' || id < 0 || id >= (long)n_polars) {
+                        if (msg && msg_len > 0)
+                            snprintf(msg, (size_t)msg_len,
+                                     "ua_params_parse: bad polar id '%s' (valid: 0..%d)", valstr, n_polars - 1);
+                        free(buf);
+                        return -1;
+                    }
+                    cur = &out[id];
+                    continue;  /* Continue parsing more pairs on this line */
+                }
+                /* pass 0: apply only global keys (to every polar);
+                 * pass 1: apply only block keys (to that polar) */
+                int in_block = (cur != NULL);
+                if (in_block != pass) {
+                    /* still validate key spelling on the pass that skips it? No:
+                     * each line is validated exactly once, on its own pass. */
+                    continue;  /* Continue parsing more pairs on this line */
+                }
+                /* Parse number with strict validation; malformed values error out */
                 char *endp = NULL;
-                long id = strtol(valstr, &endp, 10);
-                if (endp == valstr || *endp != '\0' || id < 0 || id >= (long)n_polars) {
+                double val = strtod(valstr, &endp);
+                if (endp == valstr || (*endp != '\0' && !isspace((unsigned char)*endp))) {
                     if (msg && msg_len > 0)
                         snprintf(msg, (size_t)msg_len,
-                                 "ua_params_parse: bad polar id '%s' (valid: 0..%d)", valstr, n_polars - 1);
+                                 "ua_params_parse: malformed number '%s' for key '%s'", valstr, key);
                     free(buf);
                     return -1;
                 }
-                cur = &out[id];
-                continue;
+                int known;
+                if (in_block) {
+                    known = ua_params_apply(cur, key, val);
+                } else {
+                    known = 1;
+                    for (int32_t k = 0; k < n_polars; k++)
+                        known = ua_params_apply(&out[k], key, val);
+                    if (n_polars == 0) known = ua_params_apply(&global, key, val); /* validate spelling */
+                }
+                if (!known && n_warn) (*n_warn)++;
             }
-            /* pass 0: apply only global keys (to every polar);
-             * pass 1: apply only block keys (to that polar) */
-            int in_block = (cur != NULL);
-            if (in_block != pass) {
-                /* still validate key spelling on the pass that skips it? No:
-                 * each line is validated exactly once, on its own pass. */
-                continue;
-            }
-            double val = strtod(valstr, NULL);
-            int known;
-            if (in_block) {
-                known = ua_params_apply(cur, key, val);
-            } else {
-                known = 1;
-                for (int32_t k = 0; k < n_polars; k++)
-                    known = ua_params_apply(&out[k], key, val);
-                if (n_polars == 0) known = ua_params_apply(&global, key, val); /* validate spelling */
-            }
-            if (!known && n_warn) (*n_warn)++;
         }
         free(buf);
     }
