@@ -3165,7 +3165,7 @@ SUBROUTINE SetOtherParameters( p, InputFileData, ErrStat, ErrMsg )
       CALL AllocAry( p%KTTor, p%NTwTorModes, p%NTwTorModes, 'KTTor', ErrStat, ErrMsg ); IF ( ErrStat /= ErrID_None ) RETURN
       CALL AllocAry( p%CTTor, p%NTwTorModes, p%NTwTorModes, 'CTTor', ErrStat, ErrMsg ); IF ( ErrStat /= ErrID_None ) RETURN
       p%KTTor = 0.0_ReKi
-      p%CTTor = 0.0_ReKi   ! calibrated in Task 5; zero (undamped) until then
+      p%CTTor = 0.0_ReKi   ! assembled/calibrated in Coeff (KTTor J-loop; CTTor via TwrModalDampingAndChecks)
    END IF
 
    CALL AllocAry( p%KTFA,    p%NTwFAModes, p%NTwFAModes, 'KTFA',    ErrStat, ErrMsg ); IF ( ErrStat /= ErrID_None ) RETURN
@@ -4981,6 +4981,7 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
    REAL(ReKi)                   :: MBF       (p%NumBl,2,2)                         ! Generalized flapwise mass of the blades.
    REAL(ReKi), ALLOCATABLE       :: MTFA      (:,:)                                 ! Generalized fore-aft mass of the tower.
    REAL(ReKi), ALLOCATABLE       :: MTSS      (:,:)                                 ! Generalized side-to-side mass of the tower.
+   REAL(ReKi), ALLOCATABLE       :: MTTor     (:,:)                                 ! A2: generalized torsion mass of the tower (incl. tip Izz; ports kane_torsion mtTor_full).
    REAL(ReKi)                   :: Shape                                           ! Temporary result holding a value from the SHP function
    REAL(ReKi)                   :: Shape1                                          ! Temporary result holding a value from the SHP function
    REAL(ReKi)                   :: Shape2                                          ! Temporary result holding a value from the SHP function
@@ -5452,6 +5453,19 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
    IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
       MTFA = p%TwrTpMass
       MTSS = p%TwrTpMass
+      IF ( p%NTwTorModes > 0_IntKi ) THEN
+         ALLOCATE( MTTor(p%NTwTorModes,p%NTwTorModes), STAT=ErrStat )
+         IF ( ErrStat /= 0 ) THEN
+            ErrStat = ErrID_Fatal
+            ErrMsg  = 'Error allocating MTTor in Coeff.'
+            RETURN
+         END IF
+            ! Tip fill happens AFTER the TwrModalShapes call below -- p%TwrTorTipIzz is
+            ! computed by TwrModalShapesTor, which has not run yet at this point (the
+            ! Task-5 first-cut init here delivered a no-tip calibration: FreqED 14.6 Hz
+            ! vs 1.32 Hz, GenMass 2.04e5 -- caught by the .sum check).
+         MTTor = 0.0_ReKi
+      END IF
    ELSE
       DO I = 1,p%NTwFAModes  ! Loop through all tower modes in a single direction
          MTFA(I,I) = p%TwrTpMass
@@ -5472,6 +5486,13 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
          ! p%TwrFASF/p%TwrSSSF for J=1..p%TTopNode (see TwrModalShapes header).
       CALL TwrModalShapes( p, InputFileData, ErrStat, ErrMsg )
       IF ( ErrStat >= AbortErrLev ) RETURN
+      IF ( p%NTwTorModes > 0_IntKi ) THEN
+            ! A2: psi(L)=1 for every retained torsion mode, so the tip yaw inertia
+            ! (set by TwrModalShapesTor just above) contributes TipIzz to EVERY
+            ! MTTor(i,j) (same argument as the MTFA = TwrTpMass fill). No gravity
+            ! term exists for torsion (Appendix B, symbolic).
+         MTTor = MTTor + p%TwrTorTipIzz
+      END IF
    ELSE
          ! Legacy path (bit-exact, unchanged): repack the polynomial
          ! coefficients for looping over modes.
@@ -5553,10 +5574,11 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
          ENDDO       ! L - All tower DOFs in one direction
       ENDDO          ! I - through all tower DOFs in one direction
 
-      IF ( p%NTwTorModes > 0_IntKi ) THEN   ! A2: KTTor = int GJ psi'_i psi'_j dh (ports kane_torsion ktTor; torsional strain energy, psi' = index 1)
+      IF ( p%NTwTorModes > 0_IntKi ) THEN   ! A2: KTTor = int GJ psi'_i psi'_j dh (ports kane_torsion ktTor); MTTor distributed part = int rhoJ psi_i psi_j dh (ports mtTor_notip)
          DO I = 1,p%NTwTorModes
             DO L = 1,p%NTwTorModes
                p%KTTor(I,L) = p%KTTor(I,L) + p%StiffTTor(J)*abs(p%DHNodes(J))*p%TwrTorSF(I,J,1)*p%TwrTorSF(L,J,1)
+               MTTor(I,L)   = MTTor(I,L)   + p%InerTTor(J)*abs(p%DHNodes(J))*p%TwrTorSF(I,J,0)*p%TwrTorSF(L,J,0)
             ENDDO
          ENDDO
       END IF
@@ -5756,6 +5778,18 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
       CALL TwrModalDampingAndChecks( 'SS', p%NTwSSModes, MTSS, p%KTSS + KTSSGrav, InputFileData%TwrSSDmpM, p%TwrSSFreqFE, &
                                       p%CTSS, p%TwrSSFreqED, p%TwrSSMaxCij, p%TwrSSDelivZeta, ErrStat, ErrMsg )
       IF ( ErrStat >= AbortErrLev ) RETURN
+
+      IF ( p%NTwTorModes > 0_IntKi ) THEN   ! A2: with-tip coupled calibration on (MTTor incl. tip Izz, KTTor) -- B.5 option 2; no gravity term (Appendix B)
+         CALL AllocAry( p%TwrTorFreqED,   p%NTwTorModes, 'p%TwrTorFreqED',   ErrStat, ErrMsg ); IF ( ErrStat >= AbortErrLev ) RETURN
+         CALL AllocAry( p%TwrTorGenMass,  p%NTwTorModes, 'p%TwrTorGenMass',  ErrStat, ErrMsg ); IF ( ErrStat >= AbortErrLev ) RETURN
+         CALL AllocAry( p%TwrTorDelivZeta,p%NTwTorModes, 'p%TwrTorDelivZeta',ErrStat, ErrMsg ); IF ( ErrStat >= AbortErrLev ) RETURN
+         DO I = 1,p%NTwTorModes
+            p%TwrTorGenMass(I) = MTTor(I,I)
+         END DO
+         CALL TwrModalDampingAndChecks( 'Tor', p%NTwTorModes, MTTor, p%KTTor, InputFileData%TwrTorDmp, p%TwrTorFreqFE, &
+                                         p%CTTor, p%TwrTorFreqED, p%TwrTorMaxCij, p%TwrTorDelivZeta, ErrStat, ErrMsg )
+         IF ( ErrStat >= AbortErrLev ) RETURN
+      END IF
    ELSE
       DO I = 1,p%NTwFAModes     ! Loop through all tower DOFs in one direction
          DO L = 1,p%NTwFAModes  ! Loop through all tower DOFs in one direction
@@ -11734,6 +11768,18 @@ END IF
          END DO
       ELSE
          WRITE (UnSu,'(4X,A)')  'none requested (TwSSModes=0)'
+      END IF
+
+         ! A2: torsion block. Bending-only modal decks (TwTorModes=0) never enter it,
+         ! keeping their .sum byte-identical to the pre-A2 image.
+      IF ( p%NTwTorModes > 0 ) THEN
+         WRITE (UnSu,'(//,2X,A,/)')  'Torsion tower modes (A2) -- FE-solve vs. ED-matrix frequencies, with-tip coupled damping:'
+         WRITE (UnSu,'(2X,A,ES24.14)')  'TipIzz(kg-m^2) used in the torsion eigensolve/calibration:', p%TwrTorTipIzz
+         WRITE (UnSu,'(A)')  '  Mode         FreqFE(Hz)               FreqED(Hz)     GenMass(kg-m^2)   MaxCij(-)   DelivZeta(-)'
+         DO I = 1,p%NTwTorModes
+            WRITE (UnSu,'(I6,2ES24.14,ES18.6,F11.4,F15.6)')  I, p%TwrTorFreqFE(I), p%TwrTorFreqED(I), p%TwrTorGenMass(I), &
+                                                             p%TwrTorMaxCij, p%TwrTorDelivZeta(I)
+         END DO
       END IF
 
    END IF

@@ -582,6 +582,7 @@ typedef	^	ParameterType	ReKi	TwrSSTipI	-	-	-	"Modal path: tip rotary inertia use
 typedef	^	ParameterType	ReKi	TwrFADelivZeta	{:}	-	-	"Modal path: item-9 delivered damping ratio per retained fore-aft mode (state-matrix MAC-paired gate; should equal the requested TwrFADmpM/100 to 1e-6) (Task 6 summary table)"	-
 typedef	^	ParameterType	ReKi	TwrSSDelivZeta	{:}	-	-	"Modal path: item-9 delivered damping ratio per retained side-to-side mode (state-matrix MAC-paired gate; should equal the requested TwrSSDmpM/100 to 1e-6) (Task 6 summary table)"	-
 typedef	^	ParameterType	ReKi	TwrTorGenMass	{:}	-	-	"Modal path (A2): tip-normalized generalized torsion mass, diag(MTTor incl. tip Izz)"	kg-m^2
+typedef	^	ParameterType	ReKi	TwrTorMaxCij	-	-	-	"Modal path (A2): max torsion generalized-mass cross-correlation (identically 0 at M_Tor=1)"	-
 typedef	^	ParameterType	ReKi	TwrTorDelivZeta	{:}	-	-	"Modal path (A2): delivered damping ratio per retained torsion mode (should equal the requested TwrTorDmp/100 to 1e-6)"	-
 typedef	^	ParameterType	ReKi	TwrTorTipIzz	-	-	-	"Modal path (A2): tip yaw inertia used in the torsion eigensolve (NacYIner + rotor diametral + transport)"	kg-m^2
 typedef	^	ParameterType	IntKi	DOF_TFA	{:}	-	-	"DOF indices of tower FA modes"	-

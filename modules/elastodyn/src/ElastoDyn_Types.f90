@@ -589,6 +589,7 @@ IMPLICIT NONE
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrFADelivZeta      !< Modal path: item-9 delivered damping ratio per retained fore-aft mode (state-matrix MAC-paired gate; should equal the requested TwrFADmpM/100 to 1e-6) (Task 6 summary table) [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrSSDelivZeta      !< Modal path: item-9 delivered damping ratio per retained side-to-side mode (state-matrix MAC-paired gate; should equal the requested TwrSSDmpM/100 to 1e-6) (Task 6 summary table) [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrTorGenMass      !< Modal path (A2): tip-normalized generalized torsion mass, diag(MTTor incl. tip Izz) [kg-m^2]
+    REAL(ReKi)  :: TwrTorMaxCij = 0.0_ReKi      !< Modal path (A2): max torsion generalized-mass cross-correlation (identically 0 at M_Tor=1) [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrTorDelivZeta      !< Modal path (A2): delivered damping ratio per retained torsion mode (should equal the requested TwrTorDmp/100 to 1e-6) [-]
     REAL(ReKi)  :: TwrTorTipIzz = 0.0_ReKi      !< Modal path (A2): tip yaw inertia used in the torsion eigensolve (NacYIner + rotor diametral + transport) [kg-m^2]
     INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: DOF_TFA      !< DOF indices of tower FA modes [-]
@@ -5195,6 +5196,7 @@ subroutine ED_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
       end if
       DstParamData%TwrTorGenMass = SrcParamData%TwrTorGenMass
    end if
+   DstParamData%TwrTorMaxCij = SrcParamData%TwrTorMaxCij
    if (allocated(SrcParamData%TwrTorDelivZeta)) then
       LB(1:1) = lbound(SrcParamData%TwrTorDelivZeta)
       UB(1:1) = ubound(SrcParamData%TwrTorDelivZeta)
@@ -6668,6 +6670,7 @@ subroutine ED_PackParam(RF, Indata)
    call RegPackAlloc(RF, InData%TwrFADelivZeta)
    call RegPackAlloc(RF, InData%TwrSSDelivZeta)
    call RegPackAlloc(RF, InData%TwrTorGenMass)
+   call RegPack(RF, InData%TwrTorMaxCij)
    call RegPackAlloc(RF, InData%TwrTorDelivZeta)
    call RegPack(RF, InData%TwrTorTipIzz)
    call RegPackAlloc(RF, InData%DOF_TFA)
@@ -6984,6 +6987,7 @@ subroutine ED_UnPackParam(RF, OutData)
    call RegUnpackAlloc(RF, OutData%TwrFADelivZeta); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwrSSDelivZeta); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwrTorGenMass); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TwrTorMaxCij); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwrTorDelivZeta); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TwrTorTipIzz); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%DOF_TFA); if (RegCheckErr(RF, RoutineName)) return
