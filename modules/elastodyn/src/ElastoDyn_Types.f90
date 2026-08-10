@@ -723,6 +723,8 @@ IMPLICIT NONE
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: StiffTFA      !< Interpolated fore-aft tower stiffness [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: StiffTTor      !< Interpolated tower torsional stiffness GJ at analysis nodes (modal path, A2; AdjGJSt already applied at read) [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: InerTTor      !< Interpolated tower torsional inertia per unit length rhoJ at analysis nodes (modal path, A2) [kg-m]
+    REAL(ReKi) , DIMENSION(:,:), ALLOCATABLE  :: KTTor      !< Generalized stiffness of tower in torsion (modal path, A2) [-]
+    REAL(ReKi) , DIMENSION(:,:), ALLOCATABLE  :: CTTor      !< Generalized damping of tower in torsion (modal path, A2; with-tip coupled calibration) [-]
     REAL(ReKi)  :: AtfaIner = 0.0_ReKi      !< Inertia of tail boom about the tail-furl axis whose origin is the tail boom center of mass [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: BldCG      !< Blade center of mass wrt the blade root [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: BldMass      !< Blade masses [-]
@@ -5762,6 +5764,30 @@ subroutine ED_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
       end if
       DstParamData%InerTTor = SrcParamData%InerTTor
    end if
+   if (allocated(SrcParamData%KTTor)) then
+      LB(1:2) = lbound(SrcParamData%KTTor)
+      UB(1:2) = ubound(SrcParamData%KTTor)
+      if (.not. allocated(DstParamData%KTTor)) then
+         allocate(DstParamData%KTTor(LB(1):UB(1),LB(2):UB(2)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%KTTor.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%KTTor = SrcParamData%KTTor
+   end if
+   if (allocated(SrcParamData%CTTor)) then
+      LB(1:2) = lbound(SrcParamData%CTTor)
+      UB(1:2) = ubound(SrcParamData%CTTor)
+      if (.not. allocated(DstParamData%CTTor)) then
+         allocate(DstParamData%CTTor(LB(1):UB(1),LB(2):UB(2)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%CTTor.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%CTTor = SrcParamData%CTTor
+   end if
    DstParamData%AtfaIner = SrcParamData%AtfaIner
    if (allocated(SrcParamData%BldCG)) then
       LB(1:1) = lbound(SrcParamData%BldCG)
@@ -6479,6 +6505,12 @@ subroutine ED_DestroyParam(ParamData, ErrStat, ErrMsg)
    if (allocated(ParamData%InerTTor)) then
       deallocate(ParamData%InerTTor)
    end if
+   if (allocated(ParamData%KTTor)) then
+      deallocate(ParamData%KTTor)
+   end if
+   if (allocated(ParamData%CTTor)) then
+      deallocate(ParamData%CTTor)
+   end if
    if (allocated(ParamData%BldCG)) then
       deallocate(ParamData%BldCG)
    end if
@@ -6778,6 +6810,8 @@ subroutine ED_PackParam(RF, Indata)
    call RegPackAlloc(RF, InData%StiffTFA)
    call RegPackAlloc(RF, InData%StiffTTor)
    call RegPackAlloc(RF, InData%InerTTor)
+   call RegPackAlloc(RF, InData%KTTor)
+   call RegPackAlloc(RF, InData%CTTor)
    call RegPack(RF, InData%AtfaIner)
    call RegPackAlloc(RF, InData%BldCG)
    call RegPackAlloc(RF, InData%BldMass)
@@ -7096,6 +7130,8 @@ subroutine ED_UnPackParam(RF, OutData)
    call RegUnpackAlloc(RF, OutData%StiffTFA); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%StiffTTor); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%InerTTor); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%KTTor); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%CTTor); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%AtfaIner); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BldCG); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BldMass); if (RegCheckErr(RF, RoutineName)) return

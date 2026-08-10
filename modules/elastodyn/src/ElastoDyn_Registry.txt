@@ -716,6 +716,8 @@ typedef	^	ParameterType	IntKi   MHK         -   -   -   "MHK turbine type switch
 typedef	^	ParameterType	ReKi	StiffTFA	{:}	-	-	"Interpolated fore-aft tower stiffness"
 typedef	^	ParameterType	ReKi	StiffTTor	{:}	-	-	"Interpolated tower torsional stiffness GJ at analysis nodes (modal path, A2; AdjGJSt already applied at read)"
 typedef	^	ParameterType	ReKi	InerTTor	{:}	-	-	"Interpolated tower torsional inertia per unit length rhoJ at analysis nodes (modal path, A2)"	kg-m
+typedef	^	ParameterType	ReKi	KTTor	{:}{:}	-	-	"Generalized stiffness of tower in torsion (modal path, A2)"
+typedef	^	ParameterType	ReKi	CTTor	{:}{:}	-	-	"Generalized damping of tower in torsion (modal path, A2; with-tip coupled calibration)"
 typedef	^	ParameterType	ReKi	AtfaIner	-	-	-	"Inertia of tail boom about the tail-furl axis whose origin is the tail boom center of mass"
 typedef	^	ParameterType	ReKi	BldCG	{:}	-	-	"Blade center of mass wrt the blade root"
 typedef	^	ParameterType	ReKi	BldMass	{:}	-	-	"Blade masses"

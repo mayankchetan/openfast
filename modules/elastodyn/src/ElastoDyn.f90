@@ -3155,6 +3155,19 @@ SUBROUTINE SetOtherParameters( p, InputFileData, ErrStat, ErrMsg )
       RETURN
    END IF
 
+   IF ( p%NTwTorModes > 0_IntKi ) THEN   ! A2: torsion shapes psi (0) and psi' (1) at analysis nodes + base/top rows
+      ALLOCATE ( p%TwrTorSF(p%NTwTorModes,0:p%TTopNode,0:1), STAT=ErrStat )
+      IF ( ErrStat /= 0 ) THEN
+         ErrStat = ErrID_Fatal
+         ErrMsg  = 'Error allocating TwrTorSF array.'
+         RETURN
+      END IF
+      CALL AllocAry( p%KTTor, p%NTwTorModes, p%NTwTorModes, 'KTTor', ErrStat, ErrMsg ); IF ( ErrStat /= ErrID_None ) RETURN
+      CALL AllocAry( p%CTTor, p%NTwTorModes, p%NTwTorModes, 'CTTor', ErrStat, ErrMsg ); IF ( ErrStat /= ErrID_None ) RETURN
+      p%KTTor = 0.0_ReKi
+      p%CTTor = 0.0_ReKi   ! calibrated in Task 5; zero (undamped) until then
+   END IF
+
    CALL AllocAry( p%KTFA,    p%NTwFAModes, p%NTwFAModes, 'KTFA',    ErrStat, ErrMsg ); IF ( ErrStat /= ErrID_None ) RETURN
    CALL AllocAry( p%KTSS,    p%NTwSSModes, p%NTwSSModes, 'KTSS',    ErrStat, ErrMsg ); IF ( ErrStat /= ErrID_None ) RETURN
    CALL AllocAry( p%CTFA,    p%NTwFAModes, p%NTwFAModes, 'CTFA',    ErrStat, ErrMsg ); IF ( ErrStat /= ErrID_None ) RETURN
@@ -5459,15 +5472,6 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
          ! p%TwrFASF/p%TwrSSSF for J=1..p%TTopNode (see TwrModalShapes header).
       CALL TwrModalShapes( p, InputFileData, ErrStat, ErrMsg )
       IF ( ErrStat >= AbortErrLev ) RETURN
-         ! A2 TEMPORARY GUARD (removed by Task 3): the torsion DOF block is wired but the
-         ! torsion eigensolve/dynamics are not yet implemented -- a torsion-requesting deck
-         ! must die here, not run with unset psi shapes (the Task-1 probe showed the A1'
-         ! binary silently ignoring torsion; with DOF_TTor now live that would be worse).
-      IF ( p%NTwTorModes > 0_IntKi ) THEN
-         ErrStat = ErrID_Fatal
-         ErrMsg  = 'CalcTwrParams: Torsion eigensolve not yet implemented (A2 Task 3); set TwTorModes = 0.'
-         RETURN
-      END IF
    ELSE
          ! Legacy path (bit-exact, unchanged): repack the polynomial
          ! coefficients for looping over modes.
@@ -6857,6 +6861,8 @@ SUBROUTINE TwrModalShapes( p, InputFileData, ErrStat, ErrMsg )
 
    INTEGER(IntKi)         :: ErrStat2
    CHARACTER(ErrMsgLen)   :: ErrMsg2
+   INTEGER(IntKi)         :: I              ! A2 guard-message loop counter
+   CHARACTER(24)          :: NumStr         ! A2 guard-message full-precision number buffer
    CHARACTER(*), PARAMETER :: RoutineName = 'TwrModalShapes'
 
    ErrStat = ErrID_None
@@ -6873,6 +6879,29 @@ SUBROUTINE TwrModalShapes( p, InputFileData, ErrStat, ErrMsg )
    CALL TwrModalShapesDir( p, InputFileData, 'SS', p%NTwSSModes, REAL(p%StiffTSS,R8Ki), p%TwrSSSF, p%TwrSSFreqFE, ErrStat2, ErrMsg2 )
    CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
    IF ( ErrStat >= AbortErrLev ) RETURN
+
+   IF ( p%NTwTorModes > 0_IntKi ) THEN   ! A2: torsion eigensolve
+      CALL AllocAry( p%TwrTorFreqFE, p%NTwTorModes, 'p%TwrTorFreqFE', ErrStat2, ErrMsg2 ); CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
+      IF ( ErrStat >= AbortErrLev ) RETURN
+      CALL TwrModalShapesTor( p, InputFileData, ErrStat2, ErrMsg2 )
+      CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
+      IF ( ErrStat >= AbortErrLev ) RETURN
+
+         ! A2 TEMPORARY GUARD (removed by Task 4): the torsion eigensolve above is live, but
+         ! the runtime dynamics (PAngVel rows, polar inertia, KTTor/CTTor AugMat rows) are
+         ! not -- DOF_TTor's AugMat row would be singular and the solve would NaN. Abort
+         ! with the gate-3c observables in the message (check_freqs.py parses this line;
+         ! ES23.15E3 keeps full double precision for the 1e-6 comparison).
+      ErrMsg2 = 'A2Task3Gate: torsion dynamics not yet implemented (Task 4).'
+      WRITE( NumStr, '(ES23.15E3)' ) p%TwrTorTipIzz
+      ErrMsg2 = TRIM(ErrMsg2)//' TipIzz='//TRIM(ADJUSTL(NumStr))
+      DO I = 1,p%NTwTorModes
+         WRITE( NumStr, '(ES23.15E3)' ) p%TwrTorFreqFE(I)
+         ErrMsg2 = TRIM(ErrMsg2)//' TorFreqFE('//TRIM(Num2LStr(I))//')='//TRIM(ADJUSTL(NumStr))
+      END DO
+      CALL SetErrStat( ErrID_Fatal, TRIM(ErrMsg2), ErrStat, ErrMsg, RoutineName )
+      RETURN
+   END IF
 
 END SUBROUTINE TwrModalShapes
 !----------------------------------------------------------------------------------------------------------------------------------
@@ -6985,6 +7014,137 @@ SUBROUTINE TwrModalShapesDir( p, InputFileData, Dir, N, StiffDir, SF, FreqFE, Er
    DEALLOCATE( K, M, Mfe, EigVect, Omega )
 
 END SUBROUTINE TwrModalShapesDir
+!----------------------------------------------------------------------------------------------------------------------------------
+!> A2 Task 3: torsion analogue of TwrModalShapesDir. Solves the fixed-free 1-D
+!! GJ/rhoJ torsion eigenproblem on ED's own mesh (two-node elements, element-
+!! center properties p%StiffTTor/p%InerTTor, spec 2026-07-16 s4.3.1), with the
+!! tip yaw inertia p%TwrTorTipIzz on the top node (pinned Task-1 formula:
+!! NacYIner + azimuth-averaged rotor diametral inertia + hub/rotor transport;
+!! NacYIner is ED's about-the-yaw-axis input -- see the Nacd2Iner subtraction
+!! in SetOtherParameters -- so no nacelle transport term is added). Normalizes
+!! psi(L)=+1 and tabulates psi/psi' at the analysis nodes (element-center mean
+!! of the boundary values, per-element constant gradient) + the exact top row
+!! -- the identical post-processing torref.py applies (gate-3c parity
+!! contract, proto/out/torref-5mw.json).
+!! PRECONDITION: p%BldMass/p%BElmntMass computed (same as TwrTipInertia).
+SUBROUTINE TwrModalShapesTor( p, InputFileData, ErrStat, ErrMsg )
+   TYPE(ED_ParameterType), INTENT(INOUT) :: p              !< Parameters (fills TwrTorSF, TwrTorFreqFE, TwrTorTipIzz)
+   TYPE(ED_InputFile),     INTENT(IN)    :: InputFileData  !< Data stored in the module's input file
+   INTEGER(IntKi),         INTENT(OUT)   :: ErrStat        !< Error status of the operation
+   CHARACTER(*),           INTENT(OUT)   :: ErrMsg         !< Error message if ErrStat /= ErrID_None
+
+   REAL(R8Ki), ALLOCATABLE :: K(:,:), M(:,:), Mfe(:,:), EigVect(:,:), Omega(:)
+   REAL(R8Ki), ALLOCATABLE :: v(:)                 ! normalized eigenvector with the clamped base prepended, size 0:nfe
+   REAL(R8Ki)              :: i_rotor_axial        ! ports torref.tip_izz_5mw: NumBl * sum(BElmntMass*(HubRad+RNodes)^2)
+   REAL(R8Ki)              :: x_hub, m_hub_rotor, TipIzz
+   REAL(R8Ki)              :: GJe, rJe, h, cij, num, deni, denj
+   INTEGER(IntKi)          :: nfe, mode, I, J, allocStat
+   CHARACTER(*), PARAMETER :: RoutineName = 'TwrModalShapesTor'
+   INTEGER(IntKi)          :: ErrStat2
+   CHARACTER(ErrMsgLen)    :: ErrMsg2
+
+   ErrStat = ErrID_None
+   ErrMsg  = ''
+   nfe = p%TwrNodes   ! free nodes of the 1-D mesh (base clamped)
+
+      ! Mode-count bound (mirrors the A1' final-review bending bound): the 1-D
+      ! torsion mesh has exactly TwrNodes free nodes.
+   IF ( p%NTwTorModes > p%TwrNodes ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwrModalShapesTor: TwTorModes ('//TRIM(Num2LStr(p%NTwTorModes))// &
+                        ') cannot exceed TwrNodes ('//TRIM(Num2LStr(p%TwrNodes))//').', ErrStat, ErrMsg, RoutineName )
+      RETURN
+   END IF
+
+      ! --- Tip yaw inertia (ports torref.tip_izz_5mw, term by term). ---
+   i_rotor_axial = 0.0_R8Ki
+   DO I = 1,p%NumBl
+      DO J = 1,p%BldNodes
+         i_rotor_axial = i_rotor_axial + REAL(p%BElmntMass(J,I),R8Ki) &
+                                        * ( REAL(p%HubRad,R8Ki) + REAL(p%RNodes(J),R8Ki) )**2
+      END DO
+   END DO
+   x_hub = REAL(p%OverHang,R8Ki) * p%CShftTilt
+   m_hub_rotor = REAL(InputFileData%HubMass,R8Ki)
+   DO I = 1,p%NumBl
+      m_hub_rotor = m_hub_rotor + REAL(p%BldMass(I),R8Ki)
+   END DO
+   TipIzz = REAL(InputFileData%NacYIner,R8Ki) + i_rotor_axial/2.0_R8Ki + m_hub_rotor*x_hub**2
+   p%TwrTorTipIzz = REAL( TipIzz, ReKi )
+
+   ALLOCATE( K(nfe,nfe), M(nfe,nfe), Mfe(nfe,nfe), EigVect(nfe,nfe), Omega(nfe), v(0:nfe), STAT=allocStat )
+   IF ( allocStat /= 0 ) THEN
+      CALL SetErrStat( ErrID_Fatal, 'TwrModalShapesTor: could not allocate torsion FE eigenproblem arrays.', ErrStat, ErrMsg, RoutineName )
+      RETURN
+   END IF
+
+      ! --- Assembly: element J spans nodes (J-1, J), node 0 clamped.
+      !     K_e = GJ/h*[[1,-1],[-1,1]], M_e = rhoJ*h/6*[[2,1],[1,2]] (torref). ---
+   K = 0.0_R8Ki
+   M = 0.0_R8Ki
+   DO J = 1,p%TwrNodes
+      GJe = REAL( p%StiffTTor(J), R8Ki )
+      rJe = REAL( p%InerTTor(J),  R8Ki )
+      h   = REAL( p%DHNodes(J),   R8Ki )
+      IF ( J == 1 ) THEN   ! base element: node-0 rows/cols drop with the clamp
+         K(1,1) = K(1,1) + GJe/h
+         M(1,1) = M(1,1) + rJe*h/3.0_R8Ki
+      ELSE
+         K(J-1,J-1) = K(J-1,J-1) + GJe/h
+         K(J-1,J  ) = K(J-1,J  ) - GJe/h
+         K(J  ,J-1) = K(J  ,J-1) - GJe/h
+         K(J  ,J  ) = K(J  ,J  ) + GJe/h
+         M(J-1,J-1) = M(J-1,J-1) + rJe*h/3.0_R8Ki
+         M(J-1,J  ) = M(J-1,J  ) + rJe*h/6.0_R8Ki
+         M(J  ,J-1) = M(J  ,J-1) + rJe*h/6.0_R8Ki
+         M(J  ,J  ) = M(J  ,J  ) + rJe*h/3.0_R8Ki
+      END IF
+   END DO
+   M(nfe,nfe) = M(nfe,nfe) + TipIzz
+
+   Mfe = M   ! pre-EigenSolve copy (EigenSolve destroys its inputs; 8a precedent)
+
+   CALL EigenSolve( K, M, nfe, .TRUE., EigVect, Omega, ErrStat2, ErrMsg2 )
+   CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
+   IF ( ErrStat >= AbortErrLev ) RETURN
+
+      ! --- FE-metric orthogonality assertion (mirrors item 8a, fatal). ---
+   DO I = 1,p%NTwTorModes-1
+      DO J = I+1,p%NTwTorModes
+         num  = DOT_PRODUCT( EigVect(:,I), MATMUL( Mfe, EigVect(:,J) ) )
+         deni = DOT_PRODUCT( EigVect(:,I), MATMUL( Mfe, EigVect(:,I) ) )
+         denj = DOT_PRODUCT( EigVect(:,J), MATMUL( Mfe, EigVect(:,J) ) )
+         cij  = ABS(num) / SQRT(deni*denj)
+         IF ( cij > 1.0e-8_R8Ki ) THEN
+            CALL SetErrStat( ErrID_Fatal, 'TwrModalShapesTor: FE-metric orthogonality assertion failed for torsion modes '// &
+                              TRIM(Num2LStr(I))//'/'//TRIM(Num2LStr(J))//': |c_ij|='//TRIM(Num2LStr(cij))//' > 1e-8.', &
+                              ErrStat, ErrMsg, RoutineName )
+            RETURN
+         END IF
+      END DO
+   END DO
+
+      ! --- Normalize psi(L)=+1 (top node = global DOF nfe) and tabulate at the
+      !     analysis nodes: element-center mean + per-element gradient (linear
+      !     elements) -- the torref.py parity contract. Base row zero. ---
+   DO mode = 1,p%NTwTorModes
+      v(0)     = 0.0_R8Ki
+      v(1:nfe) = EigVect(1:nfe,mode) / EigVect(nfe,mode)
+
+      p%TwrTorFreqFE(mode) = REAL( Omega(mode) / (2.0_R8Ki*PI_D), ReKi )   ! rad/s -> Hz
+
+      p%TwrTorSF(mode,0,0:1) = 0.0_ReKi
+      DO J = 1,p%TwrNodes
+         h = REAL( p%DHNodes(J), R8Ki )
+         p%TwrTorSF(mode,J,0) = REAL( 0.5_R8Ki*( v(J-1) + v(J) ), ReKi )
+         p%TwrTorSF(mode,J,1) = REAL( ( v(J) - v(J-1) )/h,        ReKi )
+      END DO
+      p%TwrTorSF(mode,p%TTopNode,0) = 1.0_ReKi   ! exact by normalization
+      p%TwrTorSF(mode,p%TTopNode,1) = REAL( ( v(nfe) - v(nfe-1) )/REAL(p%DHNodes(p%TwrNodes),R8Ki), ReKi )
+   END DO
+
+   DEALLOCATE( K, M, Mfe, EigVect, Omega, v )
+
+END SUBROUTINE TwrModalShapesTor
 !----------------------------------------------------------------------------------------------------------------------------------
 !> A1' Task 5, items 8b/8c/9: modal-path tower damping calibration and its
 !! consistency checks, run once per direction (Dir = 'FA' or 'SS') from
