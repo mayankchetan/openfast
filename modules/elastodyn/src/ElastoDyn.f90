@@ -1050,7 +1050,13 @@ SUBROUTINE ED_CalcOutput( t, u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg )
    m%AllOuts(YawBrTAgzp) =  DOT_PRODUCT( LinAccEO-gAccE, m%CoordSys%b2 )
    m%AllOuts(YawBrRDxt) =  DOT_PRODUCT( m%RtHS%AngPosXB, m%CoordSys%a1 )*R2D
    m%AllOuts(YawBrRDyt) = -DOT_PRODUCT( m%RtHS%AngPosXB, m%CoordSys%a3 )*R2D
-   ! There is no sense computing m%AllOuts(YawBrRDzt) here since it is always zero for FAST simulation results.
+   ! YawBrRDzt (alias TTDspTwst) was always zero pre-A2 (no tower torsion DOF existed);
+   ! with TwTorModes>0 AngPosXB carries the tower-top twist, so the standard channel
+   ! comes alive. Guarded so legacy/bending-only outputs stay bit-exact (channel remains
+   ! exactly 0.0 there, as before).
+   IF ( p%NTwTorModes > 0_IntKi ) THEN
+      m%AllOuts(YawBrRDzt) =  DOT_PRODUCT( m%RtHS%AngPosXB, m%CoordSys%a2 )*R2D
+   END IF
    m%AllOuts(YawBrRVxp) =  DOT_PRODUCT( m%RtHS%AngVelEB, m%CoordSys%b1 )*R2D
    m%AllOuts(YawBrRVyp) = -DOT_PRODUCT( m%RtHS%AngVelEB, m%CoordSys%b3 )*R2D
    m%AllOuts(YawBrRVzp) =  DOT_PRODUCT( m%RtHS%AngVelEB, m%CoordSys%b2 )*R2D
