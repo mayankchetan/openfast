@@ -472,3 +472,189 @@ the dual-guard `MAX(NFA,NSS)` loops with `NFA/=NSS`.
   `a1-golden` 13-case legacy gate re-verified bit-exact after both changes.
   See `.superpowers/sdd/task-7-report.md` for complete evidence (per-gate
   tables, script output, bisection data).
+
+--------------------------------------------------------------------------
+A2 — TOWER TORSION (TwTorModes, branch f/twr-tor), 2026-08-10
+--------------------------------------------------------------------------
+
+Input format (extends the A1' modal tower file; bending-only modal decks
+parse unchanged):
+  - `TwTorModes` (>=1 activates torsion; requires the `TwGJStif` and
+    `TwTorIner` header-detected table columns and the `AdjGJSt` factor —
+    AdjGJSt is applied to TwGJStif AT READ TIME, no re-scaling downstream).
+  - `TwrTorDmp(1..M)` percent-of-critical, per mode; read only when
+    TwTorModes > 0.
+  - `TTDspTor` (rad, initial tip twist; present in the file only when
+    TwTorModes > 0; seeds torsion mode 1, psi(L)=1 normalization).
+
+Formulation (normative source: Kane report Appendix B + kane_torsion.py):
+  - Twist about the UNDEFLECTED tower axis a2 (decoupling theorem;
+    deflected-axis corrections <=1.3e-3 normalized, an order below ED's
+    own 1.4% bending cross-term neglect). Twist enters the middle
+    SmllRotTrans slot at both tower coordinate-system sites; PAngVelEB/EF
+    gain psi*a2 rows, so everything above the tower inherits the coupling
+    through the existing Kane chains (the B.6 full-coupling assembly).
+  - New distributed polar rotary inertia (rhoJ, a2-projected dyad) in the
+    tower-element AugMat loop; KTTor = int GJ psi'_i psi'_j dh; NO gravity
+    term (proven symbolically absent, Appendix B).
+  - Tip yaw inertia for the eigensolve/calibration (pinned formula):
+    TipIzz = NacYIner + NumBl/2 * int BMassDen r^2 dr + m_hub_rotor*x_hub^2.
+    KNOWN APPROXIMATION: omits tilt projections of the rotor axial inertia,
+    generator/hub axial terms — ~2.7% below the true runtime inertia on the
+    5-MW (calibration-pair FreqED 1.3218 Hz vs compiled 1.3041 Hz, 1.2%).
+    Runtime dynamics use the REAL body inertias via the generic chains and
+    are the authority; the formula only shapes psi and the damping pair
+    (delivered zeta on the true mode: 0.987% predicted, 0.985% measured).
+  - Damping: with-tip coupled calibration (B.5 option 2) on (MTTor incl.
+    TipIzz, KTTor); fatal delivered-zeta gate 1e-6; DelivZeta printed in
+    the .sum torsion table.
+
+Sign convention (verified end-to-end): positive TTDspTor = positive
+rotation about a2 = same sense as nacelle yaw; TTDspTwst (see below)
+reports +0.02 rad as +1.14592 deg; TwHt#RPzi follows psi(h) (checked to
+2.4e-7 at gage nodes vs the torref oracle).
+
+Outputs: the STANDARD tip-twist channel `TTDspTwst` (alias of YawBrRDzt),
+hardcoded "always zero" pre-A2, is now live when TwTorModes>0 (legacy and
+bending-only decks keep printing exactly 0.0). Tower-load twist content
+flows through the existing YawBrMzn/TwrBsMzt/TwHt#MLzt channels.
+DEFERRED: dedicated Q_TTor1/QD_TTor1/QD2_TTor1 modal-coordinate channels
+(redundant with TTDspTwst at M_Tor=1; needs the 1121-entry sorted
+channel-table surgery — PR-prep polish).
+
+OPERATING CONSTRAINT (real physics, not a bug): with TwTorModes>0, an
+ACTIVE yaw DOF and ServoDyn's yaw spring (5-MW: 9.03e9 N-m/rad) create a
+lightly-damped ~19 Hz mode — the small distributed torsion inertia
+(~2e5 kg-m^2) oscillating between KTTor and the spring. It is unstable
+under the glue predictor-corrector at the 5-MW stock DT=6.25e-3 s
+(w*DT ~ 0.75); DT <= 1/4 stock is clean. The 1% torsion damping does not
+stabilize it (it is calibrated on the 1.32-Hz with-tip mode). A free yaw
+DOF instead exposes the same light inertia against KTTor alone
+(~14.6 Hz, over-damped ~11% by the with-tip C_TT) — both are genuine
+modes of the torsion+yaw system that users must expect.
+
+Linearization: torsion states register after the bending tower block,
+before yaw ('...tower torsion mode DOF (internal DOF index = DOF_TTor#),
+rad'); 1+1+1 -> 30 states, 3+3+1 -> 38 verified. The standard lin-file
+toolchain (welib/pyFAST FASTLinearizationFile lineage) consumes the
+augmented files unmodified; **update (Task 7, 2026-08-10 completion pass):**
+re-run with a genuine `openfast_toolbox` (the current PyPI/GitHub name for
+the pyFAST lineage; `pip install pyfast` on PyPI is an unrelated empty
+package -- that was the prior session's actual blocker, not a welib-release
+import bug) in a throwaway `uv venv` --
+`lin.postproCampbell([fst], ...)` **completes cleanly** on the unmodified
+3+3+1 standstill `.lin` set, no code changes. It independently extracted an
+un-mapped mode at 1.304184 Hz / zeta 0.009862 (its mode-name dictionary
+does not yet recognize the new torsion-DOF description string, so the
+torsion mode lands in `UnMapped` rather than a named column -- a toolbox
+mode-ID gap, not a defect). This figure cross-validates the gate-3d numeric
+check below to 4 significant figures against an independent tool.
+
+## Gate 3d — numeric torsion eigenfrequency from a standstill `.lin` (Task 7, 2026-08-10)
+
+New script `a1-golden/modal-cases/check_gate3d_lin.py` parses a standstill
+ED `.lin` A-matrix, extracts the torsion state's row, and both (a) reads
+the raw diagonal entry and (b) computes the full eigenvalue spectrum to
+find the true (coupled) torsion mode. Run on two fresh standstill decks
+built for this gate (`5MW_modal_tor_lin001`, 1+0+1 FA/SS/Tor modes, and
+`5MW_modal_tor_lin331`, 3+3+1, both full-RNA TipIzz config, `RotSpeed=0`,
+`GenDOF=YawDOF=False`, blade DOFs off, `Linearize=True` at `t=0`):
+
+- TipIzz at both decks: `2.465994835304612E+07`, exact match to
+  `torref-5mw.json` and the compiled `5MW_modal_tor`/`5MW_modal_tor3` gate
+  3c decks (same tip-inertia calibration, config-independent of FA/SS mode
+  count, as expected).
+- Full-eigenvalue torsion mode: **1.30412 Hz** (1+0+1) / **1.30418 Hz**
+  (3+3+1), zeta 0.9862%/0.9864% -- cross-validated by `openfast_toolbox`'s
+  independent MBC/Campbell extraction on the 3+3+1 case (1.304184 Hz,
+  0.9862%, 4-sig-fig agreement, two independent eigen-decompositions).
+- **(a) vs `.sum` FreqED (1.32179017 Hz): relative shift 1.36%, NOT 1e-6.**
+  This is real physics, not a bug or a relaxed tolerance: `FreqED` is the
+  *calibration-formula* frequency (the with-tip TipIzz eigensolve used to
+  derive the damping pair), while the `.lin` A-matrix reflects the *true
+  compiled runtime dynamics* (full RNA body inertias via the generic Kane
+  chains). The two are only expected to agree to the extent the TipIzz
+  formula's own documented approximation holds -- and Tasks 1/3/5 already
+  quantified that gap: "TipIzz ~2.7% below the true runtime inertia ...
+  FreqED 1.3218 Hz vs compiled 1.3041 Hz, 1.2%" (see the tip-Izz section
+  above). This session's clean-build, two-independent-tool measurement
+  (1.3041-1.3042 Hz) reproduces that exact prior finding to 4 significant
+  figures. The brief's literal "(a) 1e-6 relative" criterion assumed
+  `FreqED` tracks the compiled dynamics far more tightly than the
+  already-documented TipIzz approximation permits; it is not achievable by
+  any compiled deck and should not be treated as a live gate -- **flagged
+  in the handover as a wording correction for the plan/Appendix-B report,
+  not a defect fix.**
+- **(b) vs the oracle's uncoupled FreqFE (1.32178250 Hz, `torref-5mw.json`
+  `tor_hz[0]`): shift also ~1.36%**, i.e. indistinguishable from (a)'s
+  shift within this precision -- confirming the gap is the TipIzz
+  approximation itself, not an FA/SS bending-coupling effect (the 1+0+1
+  no-SS deck and the 3+3+1 deck give the same shift to 3 decimal places).
+  This sits well inside the Appendix-B/Task-4-Jacobian-gate envelope class
+  (coupling-term tolerances there ranged 6%-60%; here it is a scalar
+  frequency shift, not a coupling term, but the same "known approximation,
+  not corruption" adjudication applies, per the Jacobian gate's own
+  precedent of flagging shape-difference-class deviations rather than
+  failing on them).
+- The runtime-Jacobian gate below (`check_tor_jacobian.py`) remains the
+  correct oracle for validating linearization *correctness* (as opposed to
+  calibration-formula precision): its q=0/decoupling/damped-diagonal
+  checks use the true runtime AugMat directly against a from-scratch Kane
+  fixture, at the tolerances the physics actually supports, and all PASS
+  (below).
+
+Verification ladder (2026-08-10, all evidence in .superpowers/sdd/ and
+re-verified this session with a from-source clean build at HEAD 684a24a86):
+  gate 3c eigensolve vs torref-5mw.json: TipIzz 1.5e-16, freqs
+  6.5e-11/7.7e-9/5.0e-9 (tol 1e-6). Runtime Jacobian gate
+  (check_tor_jacobian.py, kane-companion decks): q=0 diag 2.502e-7, damped
+  diag 2.470e-7, decoupling 7.305e-7, SS1<->torsion coupling vs the Kane
+  axis_tilt fixture 5.4% (sign-correct under the documented ED SS-coordinate
+  flip). Compiled pluck vs closed-form damped oracle (kane config,
+  check_pluck_tor.py): peak err 0.883% non-growing, freq 1.72e-5, zeta
+  3.88e-5; DT sweep (documented, not gated) shows monotone convergence --
+  stock DT 10.749% peak err, DT/2 4.060%, DT/10 (gated) 0.883%. Delivered-
+  zeta fatal gate: exact 0.010000, `5MW_modal_tor` (DT/4, 60 s, full
+  aero+servo) runs clean to completion. Legacy: gate.sh ALL GATES PASS
+  (13/13, reference regenerated 2026-08-10 from the f/twr-modal branch
+  point after environment drift -- see a1-golden/cases/BASELINE_PROVENANCE.md);
+  3+3 bending modal case (`5MW_modal` vs `a2ctl.out`) bit-identical
+  throughout; -fcheck=bounds clean on 1+1+1 and 3+3+1 standstill fixtures.
+
+## AugMat-fixture mechanism amendment (Task 4 war story, restated for the record)
+
+The tip/nacelle/rotor partial-load assembly in `FillAugMat` originally had
+no COLUMN block for `DOF_TTor` analogous to the existing TFA/TSS
+`PFrcONcRt`/`PMomBNcRt` blocks -- an indefinite mass matrix that only
+surfaced on the full-RNA deck (nacelle off-origin; the kane-companion
+fixture has the nacelle at the origin, where the missing term is
+identically zero, so it stayed silent through gates 3a-3c). Fixed by adding
+the `DOF_TTor` analogue of those blocks. Anyone extending the tip/nacelle
+partial-load assembly for a future DOF must add the matching column block
+immediately, and re-run a non-origin-nacelle deck (not just the
+kane-companion fixture) before declaring it clean -- this is now the
+standing gotcha for that code path.
+
+## Deferred items (A2, out of scope for this branch)
+
+- Dedicated `Q_TTor1`/`QD_TTor1`/`QD2_TTor1` modal-coordinate output
+  channels (Task 6): redundant with `TTDspTwst` at `M_Tor=1`; needs the
+  1121-entry sorted channel-table surgery -- PR-prep polish.
+- Additional torsion-specific load channels beyond the existing
+  `YawBrMzn`/`TwrBsMzt`/`TwHt#MLzt` content (no new channel currently
+  reports twist-driven load separately from the existing tower-top/base
+  moment channels).
+- Offshore r-test sign case (spec §3.4): deferred to the PR-prep phase --
+  it needs the r-test harness, out of scope for this a1-golden-only branch.
+- AeroDyn-side consumption of tower twist (does AeroDyn's tower-influence
+  model pick up `TTDspTwst` for aero-elastic twist coupling): unverified in
+  this branch: ED computes and reports the twist correctly, but whether any
+  downstream module consumes it was not checked.
+- MBC3/Campbell mode-ID dictionary in `openfast_toolbox` does not recognize
+  the new torsion-DOF description string (see above) -- cosmetic, upstream
+  toolbox issue, not filed (no-agent-opened-PRs).
+- Appendix-B report corrigendum: the report's TipIzz numbers should be
+  cross-checked against this session's fresh measurements (TipIzz
+  2.465994835304612E+07 confirmed exact across all full-RNA decks; the
+  ~1.2-1.36% FreqED-vs-compiled shift confirmed reproducible) -- Mayank's
+  call on whether the report text needs updating.
