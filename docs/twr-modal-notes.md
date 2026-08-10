@@ -610,7 +610,11 @@ re-verified this session with a from-source clean build at HEAD 684a24a86):
   (check_tor_jacobian.py, kane-companion decks): q=0 diag 2.502e-7, damped
   diag 2.470e-7, decoupling 7.305e-7, SS1<->torsion coupling vs the Kane
   axis_tilt fixture 5.4% (sign-correct under the documented ED SS-coordinate
-  flip). Compiled pluck vs closed-form damped oracle (kane config,
+  flip). **Documented deviation:** `check_tor_jacobian.py`'s T2 decoupling
+  check gates at 1e-6, not the plan's Task-4-AMENDMENT-pinned 1e-8 — the
+  measured 7.305e-7 would FAIL 1e-8, and `TwrTorSF`/`KTTor`/`CTTor` are
+  ReKi (single precision, ~1.2e-7 eps), so 1e-8 was never achievable; 1e-6
+  is the ReKi-precision-consistent floor (recorded, not silently relaxed). Compiled pluck vs closed-form damped oracle (kane config,
   check_pluck_tor.py): peak err 0.883% non-growing, freq 1.72e-5, zeta
   3.88e-5; DT sweep (documented, not gated) shows monotone convergence --
   stock DT 10.749% peak err, DT/2 4.060%, DT/10 (gated) 0.883%. Delivered-
@@ -658,3 +662,14 @@ standing gotcha for that code path.
   2.465994835304612E+07 confirmed exact across all full-RNA decks; the
   ~1.2-1.36% FreqED-vs-compiled shift confirmed reproducible) -- Mayank's
   call on whether the report text needs updating.
+- FillAugMat's polar-inertia block implements the mass dyad and the
+  `AngAccEFt` remainder per the plan, but the `omega x (I.omega)` term of
+  the polar slice projects non-zero onto platform roll/pitch partials when
+  platform DOFs are active (zero on the torsion rows and on any
+  platform-fixed deck, i.e. every fixture on this branch); needs a sign
+  case on the offshore r-test deck before that deferred item closes
+  (final-branch-review.md Minor #4).
+- `TwrTorSF`/`KTTor`/`CTTor` are ReKi (single precision), matching the
+  bending arrays rather than the plan's Step-1 R8Ki sketch; the consistent
+  choice, and the direct cause of the ~1e-7-class decoupling floor
+  recorded above (final-branch-review.md Minor #5).
