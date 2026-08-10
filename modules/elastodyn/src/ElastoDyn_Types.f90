@@ -128,6 +128,7 @@ IMPLICIT NONE
     REAL(ReKi)  :: NacYaw = 0.0_ReKi      !< Initial nacelle-yaw angle [radians]
     REAL(ReKi)  :: TTDspFA = 0.0_ReKi      !< Initial fore-aft tower-top displacement [meters]
     REAL(ReKi)  :: TTDspSS = 0.0_ReKi      !< Initial side-to-side tower-top displacement [meters]
+    REAL(ReKi)  :: TTDspTor = 0.0      !< Initial tower-top twist (modal path, TwTorModes>0 only) [radians]
     REAL(ReKi)  :: PtfmSurge = 0.0_ReKi      !< Initial horizontal surge translational displacement of platform [meters]
     REAL(ReKi)  :: PtfmSway = 0.0_ReKi      !< Initial horizontal sway translational displacement of platform [meters]
     REAL(ReKi)  :: PtfmHeave = 0.0_ReKi      !< Initial vertical heave translational displacement of platform [meters]
@@ -567,11 +568,14 @@ IMPLICIT NONE
     INTEGER(IntKi)  :: NDOF = 0_IntKi      !< Number of total degrees of freedom (DOFs) [-]
     INTEGER(IntKi)  :: NTwFAModes = 0_IntKi      !< Number of tower fore-aft bending modes [-]
     INTEGER(IntKi)  :: NTwSSModes = 0_IntKi      !< Number of tower side-to-side bending modes [-]
+    INTEGER(IntKi)  :: NTwTorModes = 0_IntKi      !< Number of tower torsion modes (modal path only; 0 on the legacy path) [-]
     INTEGER(IntKi)  :: TwrShapeMod = 0_IntKi      !< Tower-shape model switch, copied from InputFileData for runtime/summary use {0: legacy 2-mode polynomial, 1: modal N-mode eigensolve} [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrFAFreqFE      !< Modal path: FE-solve fore-aft tower natural frequencies (Task 6 summary table) [Hz]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrSSFreqFE      !< Modal path: FE-solve side-to-side tower natural frequencies (Task 6 summary table) [Hz]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrFAFreqED      !< Modal path: downstream ED-metric (full MTFA, KTFA+KTFAGrav) tower natural frequencies, item 8c (Task 6 summary table) [Hz]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrSSFreqED      !< Modal path: downstream ED-metric (full MTSS, KTSS+KTSSGrav) tower natural frequencies, item 8c (Task 6 summary table) [Hz]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrTorFreqFE      !< Modal path (A2): FE-solve torsion tower natural frequencies [Hz]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrTorFreqED      !< Modal path (A2): ED-matrix (MTTor incl. tip Izz, KTTor) torsion natural frequencies [Hz]
     REAL(ReKi)  :: TwrFAMaxCij = 0.0_ReKi      !< Modal path: max ED-metric mass cross-correlation |MTFA(i,j)|/sqrt(MTFA(i,i)*MTFA(j,j)) over i/=j, item 8b (Task 6 summary table) [-]
     REAL(ReKi)  :: TwrSSMaxCij = 0.0_ReKi      !< Modal path: max ED-metric mass cross-correlation |MTSS(i,j)|/sqrt(MTSS(i,i)*MTSS(j,j)) over i/=j, item 8b (Task 6 summary table) [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrFAGenMass      !< Modal path: tip-normalized ED-metric generalized fore-aft mass, diag(MTFA), item 8b (Task 6 summary table) [kg]
@@ -584,8 +588,12 @@ IMPLICIT NONE
     REAL(ReKi)  :: TwrSSTipI = 0.0_ReKi      !< Modal path: tip rotary inertia used to enrich MTSS, TwrTipInertia (Task 6 summary table) [kg]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrFADelivZeta      !< Modal path: item-9 delivered damping ratio per retained fore-aft mode (state-matrix MAC-paired gate; should equal the requested TwrFADmpM/100 to 1e-6) (Task 6 summary table) [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrSSDelivZeta      !< Modal path: item-9 delivered damping ratio per retained side-to-side mode (state-matrix MAC-paired gate; should equal the requested TwrSSDmpM/100 to 1e-6) (Task 6 summary table) [-]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrTorGenMass      !< Modal path (A2): tip-normalized generalized torsion mass, diag(MTTor incl. tip Izz) [kg-m^2]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrTorDelivZeta      !< Modal path (A2): delivered damping ratio per retained torsion mode (should equal the requested TwrTorDmp/100 to 1e-6) [-]
+    REAL(ReKi)  :: TwrTorTipIzz = 0.0_ReKi      !< Modal path (A2): tip yaw inertia used in the torsion eigensolve (NacYIner + rotor diametral + transport) [kg-m^2]
     INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: DOF_TFA      !< DOF indices of tower FA modes [-]
     INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: DOF_TSS      !< DOF indices of tower SS modes [-]
+    INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: DOF_TTor      !< DOF indices of tower torsion modes (modal path, A2) [-]
     INTEGER(IntKi)  :: DOF_Yaw = 0_IntKi      !< DOF index for nacelle yaw [-]
     INTEGER(IntKi)  :: DOF_RFrl = 0_IntKi      !< DOF index for rotor furl [-]
     INTEGER(IntKi)  :: DOF_GeAz = 0_IntKi      !< DOF index for generator azimuth [-]
@@ -708,10 +716,13 @@ IMPLICIT NONE
     REAL(ReKi) , DIMENSION(:,:,:), ALLOCATABLE  :: TwrFASF      !< Tower fore-aft shape functions [-]
     REAL(ReKi)  :: TwrFlexL = 0.0_ReKi      !< Height / length of the flexible portion of the tower [-]
     REAL(ReKi) , DIMENSION(:,:,:), ALLOCATABLE  :: TwrSSSF      !< Tower side-to-side shape functions [-]
+    REAL(ReKi) , DIMENSION(:,:,:), ALLOCATABLE  :: TwrTorSF      !< Tower torsion shape functions psi (index 0) and psi-prime (index 1) at analysis nodes + top (modal path, A2) [-]
     INTEGER(IntKi)  :: TTopNode = 0_IntKi      !< Index of the additional node located at the tower-top = TwrNodes + 1 [-]
     INTEGER(IntKi)  :: TwrNodes = 0_IntKi      !< Number of tower nodes used in the analysis [-]
     INTEGER(IntKi)  :: MHK = 0_IntKi      !< MHK turbine type switch [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: StiffTFA      !< Interpolated fore-aft tower stiffness [-]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: StiffTTor      !< Interpolated tower torsional stiffness GJ at analysis nodes (modal path, A2; AdjGJSt already applied at read) [-]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: InerTTor      !< Interpolated tower torsional inertia per unit length rhoJ at analysis nodes (modal path, A2) [kg-m]
     REAL(ReKi)  :: AtfaIner = 0.0_ReKi      !< Inertia of tail boom about the tail-furl axis whose origin is the tail boom center of mass [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: BldCG      !< Blade center of mass wrt the blade root [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: BldMass      !< Blade masses [-]
@@ -1557,6 +1568,7 @@ subroutine ED_CopyInputFile(SrcInputFileData, DstInputFileData, CtrlCode, ErrSta
    DstInputFileData%NacYaw = SrcInputFileData%NacYaw
    DstInputFileData%TTDspFA = SrcInputFileData%TTDspFA
    DstInputFileData%TTDspSS = SrcInputFileData%TTDspSS
+   DstInputFileData%TTDspTor = SrcInputFileData%TTDspTor
    DstInputFileData%PtfmSurge = SrcInputFileData%PtfmSurge
    DstInputFileData%PtfmSway = SrcInputFileData%PtfmSway
    DstInputFileData%PtfmHeave = SrcInputFileData%PtfmHeave
@@ -2143,6 +2155,7 @@ subroutine ED_PackInputFile(RF, Indata)
    call RegPack(RF, InData%NacYaw)
    call RegPack(RF, InData%TTDspFA)
    call RegPack(RF, InData%TTDspSS)
+   call RegPack(RF, InData%TTDspTor)
    call RegPack(RF, InData%PtfmSurge)
    call RegPack(RF, InData%PtfmSway)
    call RegPack(RF, InData%PtfmHeave)
@@ -2362,6 +2375,7 @@ subroutine ED_UnPackInputFile(RF, OutData)
    call RegUnpack(RF, OutData%NacYaw); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TTDspFA); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TTDspSS); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TTDspTor); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%PtfmSurge); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%PtfmSway); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%PtfmHeave); if (RegCheckErr(RF, RoutineName)) return
@@ -5037,6 +5051,7 @@ subroutine ED_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
    DstParamData%NDOF = SrcParamData%NDOF
    DstParamData%NTwFAModes = SrcParamData%NTwFAModes
    DstParamData%NTwSSModes = SrcParamData%NTwSSModes
+   DstParamData%NTwTorModes = SrcParamData%NTwTorModes
    DstParamData%TwrShapeMod = SrcParamData%TwrShapeMod
    if (allocated(SrcParamData%TwrFAFreqFE)) then
       LB(1:1) = lbound(SrcParamData%TwrFAFreqFE)
@@ -5085,6 +5100,30 @@ subroutine ED_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
          end if
       end if
       DstParamData%TwrSSFreqED = SrcParamData%TwrSSFreqED
+   end if
+   if (allocated(SrcParamData%TwrTorFreqFE)) then
+      LB(1:1) = lbound(SrcParamData%TwrTorFreqFE)
+      UB(1:1) = ubound(SrcParamData%TwrTorFreqFE)
+      if (.not. allocated(DstParamData%TwrTorFreqFE)) then
+         allocate(DstParamData%TwrTorFreqFE(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%TwrTorFreqFE.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%TwrTorFreqFE = SrcParamData%TwrTorFreqFE
+   end if
+   if (allocated(SrcParamData%TwrTorFreqED)) then
+      LB(1:1) = lbound(SrcParamData%TwrTorFreqED)
+      UB(1:1) = ubound(SrcParamData%TwrTorFreqED)
+      if (.not. allocated(DstParamData%TwrTorFreqED)) then
+         allocate(DstParamData%TwrTorFreqED(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%TwrTorFreqED.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%TwrTorFreqED = SrcParamData%TwrTorFreqED
    end if
    DstParamData%TwrFAMaxCij = SrcParamData%TwrFAMaxCij
    DstParamData%TwrSSMaxCij = SrcParamData%TwrSSMaxCij
@@ -5142,6 +5181,31 @@ subroutine ED_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
       end if
       DstParamData%TwrSSDelivZeta = SrcParamData%TwrSSDelivZeta
    end if
+   if (allocated(SrcParamData%TwrTorGenMass)) then
+      LB(1:1) = lbound(SrcParamData%TwrTorGenMass)
+      UB(1:1) = ubound(SrcParamData%TwrTorGenMass)
+      if (.not. allocated(DstParamData%TwrTorGenMass)) then
+         allocate(DstParamData%TwrTorGenMass(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%TwrTorGenMass.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%TwrTorGenMass = SrcParamData%TwrTorGenMass
+   end if
+   if (allocated(SrcParamData%TwrTorDelivZeta)) then
+      LB(1:1) = lbound(SrcParamData%TwrTorDelivZeta)
+      UB(1:1) = ubound(SrcParamData%TwrTorDelivZeta)
+      if (.not. allocated(DstParamData%TwrTorDelivZeta)) then
+         allocate(DstParamData%TwrTorDelivZeta(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%TwrTorDelivZeta.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%TwrTorDelivZeta = SrcParamData%TwrTorDelivZeta
+   end if
+   DstParamData%TwrTorTipIzz = SrcParamData%TwrTorTipIzz
    if (allocated(SrcParamData%DOF_TFA)) then
       LB(1:1) = lbound(SrcParamData%DOF_TFA)
       UB(1:1) = ubound(SrcParamData%DOF_TFA)
@@ -5165,6 +5229,18 @@ subroutine ED_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
          end if
       end if
       DstParamData%DOF_TSS = SrcParamData%DOF_TSS
+   end if
+   if (allocated(SrcParamData%DOF_TTor)) then
+      LB(1:1) = lbound(SrcParamData%DOF_TTor)
+      UB(1:1) = ubound(SrcParamData%DOF_TTor)
+      if (.not. allocated(DstParamData%DOF_TTor)) then
+         allocate(DstParamData%DOF_TTor(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%DOF_TTor.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%DOF_TTor = SrcParamData%DOF_TTor
    end if
    DstParamData%DOF_Yaw = SrcParamData%DOF_Yaw
    DstParamData%DOF_RFrl = SrcParamData%DOF_RFrl
@@ -5635,6 +5711,18 @@ subroutine ED_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
       end if
       DstParamData%TwrSSSF = SrcParamData%TwrSSSF
    end if
+   if (allocated(SrcParamData%TwrTorSF)) then
+      LB(1:3) = lbound(SrcParamData%TwrTorSF)
+      UB(1:3) = ubound(SrcParamData%TwrTorSF)
+      if (.not. allocated(DstParamData%TwrTorSF)) then
+         allocate(DstParamData%TwrTorSF(LB(1):UB(1),LB(2):UB(2),LB(3):UB(3)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%TwrTorSF.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%TwrTorSF = SrcParamData%TwrTorSF
+   end if
    DstParamData%TTopNode = SrcParamData%TTopNode
    DstParamData%TwrNodes = SrcParamData%TwrNodes
    DstParamData%MHK = SrcParamData%MHK
@@ -5649,6 +5737,30 @@ subroutine ED_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
          end if
       end if
       DstParamData%StiffTFA = SrcParamData%StiffTFA
+   end if
+   if (allocated(SrcParamData%StiffTTor)) then
+      LB(1:1) = lbound(SrcParamData%StiffTTor)
+      UB(1:1) = ubound(SrcParamData%StiffTTor)
+      if (.not. allocated(DstParamData%StiffTTor)) then
+         allocate(DstParamData%StiffTTor(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%StiffTTor.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%StiffTTor = SrcParamData%StiffTTor
+   end if
+   if (allocated(SrcParamData%InerTTor)) then
+      LB(1:1) = lbound(SrcParamData%InerTTor)
+      UB(1:1) = ubound(SrcParamData%InerTTor)
+      if (.not. allocated(DstParamData%InerTTor)) then
+         allocate(DstParamData%InerTTor(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%InerTTor.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%InerTTor = SrcParamData%InerTTor
    end if
    DstParamData%AtfaIner = SrcParamData%AtfaIner
    if (allocated(SrcParamData%BldCG)) then
@@ -6221,6 +6333,12 @@ subroutine ED_DestroyParam(ParamData, ErrStat, ErrMsg)
    if (allocated(ParamData%TwrSSFreqED)) then
       deallocate(ParamData%TwrSSFreqED)
    end if
+   if (allocated(ParamData%TwrTorFreqFE)) then
+      deallocate(ParamData%TwrTorFreqFE)
+   end if
+   if (allocated(ParamData%TwrTorFreqED)) then
+      deallocate(ParamData%TwrTorFreqED)
+   end if
    if (allocated(ParamData%TwrFAGenMass)) then
       deallocate(ParamData%TwrFAGenMass)
    end if
@@ -6233,11 +6351,20 @@ subroutine ED_DestroyParam(ParamData, ErrStat, ErrMsg)
    if (allocated(ParamData%TwrSSDelivZeta)) then
       deallocate(ParamData%TwrSSDelivZeta)
    end if
+   if (allocated(ParamData%TwrTorGenMass)) then
+      deallocate(ParamData%TwrTorGenMass)
+   end if
+   if (allocated(ParamData%TwrTorDelivZeta)) then
+      deallocate(ParamData%TwrTorDelivZeta)
+   end if
    if (allocated(ParamData%DOF_TFA)) then
       deallocate(ParamData%DOF_TFA)
    end if
    if (allocated(ParamData%DOF_TSS)) then
       deallocate(ParamData%DOF_TSS)
+   end if
+   if (allocated(ParamData%DOF_TTor)) then
+      deallocate(ParamData%DOF_TTor)
    end if
    if (allocated(ParamData%DOF_BP)) then
       deallocate(ParamData%DOF_BP)
@@ -6340,8 +6467,17 @@ subroutine ED_DestroyParam(ParamData, ErrStat, ErrMsg)
    if (allocated(ParamData%TwrSSSF)) then
       deallocate(ParamData%TwrSSSF)
    end if
+   if (allocated(ParamData%TwrTorSF)) then
+      deallocate(ParamData%TwrTorSF)
+   end if
    if (allocated(ParamData%StiffTFA)) then
       deallocate(ParamData%StiffTFA)
+   end if
+   if (allocated(ParamData%StiffTTor)) then
+      deallocate(ParamData%StiffTTor)
+   end if
+   if (allocated(ParamData%InerTTor)) then
+      deallocate(ParamData%InerTTor)
    end if
    if (allocated(ParamData%BldCG)) then
       deallocate(ParamData%BldCG)
@@ -6479,11 +6615,14 @@ subroutine ED_PackParam(RF, Indata)
    call RegPack(RF, InData%NDOF)
    call RegPack(RF, InData%NTwFAModes)
    call RegPack(RF, InData%NTwSSModes)
+   call RegPack(RF, InData%NTwTorModes)
    call RegPack(RF, InData%TwrShapeMod)
    call RegPackAlloc(RF, InData%TwrFAFreqFE)
    call RegPackAlloc(RF, InData%TwrSSFreqFE)
    call RegPackAlloc(RF, InData%TwrFAFreqED)
    call RegPackAlloc(RF, InData%TwrSSFreqED)
+   call RegPackAlloc(RF, InData%TwrTorFreqFE)
+   call RegPackAlloc(RF, InData%TwrTorFreqED)
    call RegPack(RF, InData%TwrFAMaxCij)
    call RegPack(RF, InData%TwrSSMaxCij)
    call RegPackAlloc(RF, InData%TwrFAGenMass)
@@ -6496,8 +6635,12 @@ subroutine ED_PackParam(RF, Indata)
    call RegPack(RF, InData%TwrSSTipI)
    call RegPackAlloc(RF, InData%TwrFADelivZeta)
    call RegPackAlloc(RF, InData%TwrSSDelivZeta)
+   call RegPackAlloc(RF, InData%TwrTorGenMass)
+   call RegPackAlloc(RF, InData%TwrTorDelivZeta)
+   call RegPack(RF, InData%TwrTorTipIzz)
    call RegPackAlloc(RF, InData%DOF_TFA)
    call RegPackAlloc(RF, InData%DOF_TSS)
+   call RegPackAlloc(RF, InData%DOF_TTor)
    call RegPack(RF, InData%DOF_Yaw)
    call RegPack(RF, InData%DOF_RFrl)
    call RegPack(RF, InData%DOF_GeAz)
@@ -6628,10 +6771,13 @@ subroutine ED_PackParam(RF, Indata)
    call RegPackAlloc(RF, InData%TwrFASF)
    call RegPack(RF, InData%TwrFlexL)
    call RegPackAlloc(RF, InData%TwrSSSF)
+   call RegPackAlloc(RF, InData%TwrTorSF)
    call RegPack(RF, InData%TTopNode)
    call RegPack(RF, InData%TwrNodes)
    call RegPack(RF, InData%MHK)
    call RegPackAlloc(RF, InData%StiffTFA)
+   call RegPackAlloc(RF, InData%StiffTTor)
+   call RegPackAlloc(RF, InData%InerTTor)
    call RegPack(RF, InData%AtfaIner)
    call RegPackAlloc(RF, InData%BldCG)
    call RegPackAlloc(RF, InData%BldMass)
@@ -6783,11 +6929,14 @@ subroutine ED_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%NDOF); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%NTwFAModes); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%NTwSSModes); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%NTwTorModes); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TwrShapeMod); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwrFAFreqFE); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwrSSFreqFE); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwrFAFreqED); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwrSSFreqED); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwrTorFreqFE); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwrTorFreqED); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TwrFAMaxCij); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TwrSSMaxCij); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwrFAGenMass); if (RegCheckErr(RF, RoutineName)) return
@@ -6800,8 +6949,12 @@ subroutine ED_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%TwrSSTipI); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwrFADelivZeta); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwrSSDelivZeta); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwrTorGenMass); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwrTorDelivZeta); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TwrTorTipIzz); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%DOF_TFA); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%DOF_TSS); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%DOF_TTor); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%DOF_Yaw); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%DOF_RFrl); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%DOF_GeAz); if (RegCheckErr(RF, RoutineName)) return
@@ -6936,10 +7089,13 @@ subroutine ED_UnPackParam(RF, OutData)
    call RegUnpackAlloc(RF, OutData%TwrFASF); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TwrFlexL); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwrSSSF); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwrTorSF); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TTopNode); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TwrNodes); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%MHK); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%StiffTFA); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%StiffTTor); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%InerTTor); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%AtfaIner); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BldCG); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BldMass); if (RegCheckErr(RF, RoutineName)) return

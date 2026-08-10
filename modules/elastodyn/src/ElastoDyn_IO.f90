@@ -2541,7 +2541,7 @@ SUBROUTINE ReadTowerFile( TwrFile, InputFileData, UnEc, ErrStat, ErrMsg )
          RETURN
       END IF
 
-      ! TwrTorDmp - Tower torsion structural damping ratios, per mode (read now, consumed by A2).
+      ! TwrTorDmp - Tower torsion structural damping ratios, per mode (A2).
    IF ( InputFileData%TwTorModes > 0_IntKi ) THEN
       CALL ReadAryLines ( UnIn, TwrFile, InputFileData%TwrTorDmp, InputFileData%TwTorModes, 'TwrTorDmp', &
                                         'Tower torsion structural damping ratios, per mode (%)', ErrStat2, ErrMsg2, UnEc )
@@ -2550,6 +2550,17 @@ SUBROUTINE ReadTowerFile( TwrFile, InputFileData, UnEc, ErrStat, ErrMsg )
             CALL Cleanup()
             RETURN
          END IF
+
+      ! TTDspTor - Initial tower-top twist (A2; present in the file only when torsion
+      ! modes are requested, so bending-only modal decks parse unchanged).
+      CALL ReadVar ( UnIn, TwrFile, InputFileData%TTDspTor, 'TTDspTor', 'Initial tower-top twist (rad)', ErrStat2, ErrMsg2, UnEc )
+         CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+         IF ( ErrStat >= AbortErrLev ) THEN
+            CALL Cleanup()
+            RETURN
+         END IF
+   ELSE
+      InputFileData%TTDspTor = 0.0_ReKi
    END IF
 
 

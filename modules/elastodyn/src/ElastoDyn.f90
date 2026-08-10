@@ -187,6 +187,7 @@ SUBROUTINE ED_Init( InitInp, u, p, x, xd, z, OtherState, y, m, Interval, InitOut
       InputFileData%NacYaw      = 0.0_ReKi
       InputFileData%TTDspFA     = 0.0_ReKi
       InputFileData%TTDspSS     = 0.0_ReKi
+      InputFileData%TTDspTor    = 0.0_ReKi
       InputFileData%PtfmSurge   = 0.0_ReKi
       InputFileData%PtfmSway    = 0.0_ReKi
       InputFileData%PtfmHeave   = 0.0_ReKi
@@ -2307,9 +2308,11 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
    IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN   ! A1': modal N-mode eigensolve tower input path
       p%NTwFAModes = InputFileData%TwFAModes
       p%NTwSSModes = InputFileData%TwSSModes
+      p%NTwTorModes = InputFileData%TwTorModes         ! A2: torsion reachable only through the modal path
    ELSE                                                ! legacy 2-mode polynomial tower input path
       p%NTwFAModes = 2
       p%NTwSSModes = 2
+      p%NTwTorModes = 0
    END IF
 
    IF ( InputFileData%TwrShapeMod /= 1_IntKi .AND. ( p%NTwFAModes /= 2 .OR. p%NTwSSModes /= 2 ) ) THEN
@@ -2320,11 +2323,11 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
    END IF
 
    IF ( p%NumBl == 1 )  THEN
-      p%NDOF = 19 + (p%NTwFAModes + p%NTwSSModes - 4)
+      p%NDOF = 19 + (p%NTwFAModes + p%NTwSSModes - 4) + p%NTwTorModes
    ELSEIF ( p%NumBl == 2 )  THEN
-      p%NDOF = 24 + (p%NTwFAModes + p%NTwSSModes - 4)
+      p%NDOF = 24 + (p%NTwFAModes + p%NTwSSModes - 4) + p%NTwTorModes
    ELSE
-      p%NDOF = 27 + (p%NTwFAModes + p%NTwSSModes - 4)
+      p%NDOF = 27 + (p%NTwFAModes + p%NTwSSModes - 4) + p%NTwTorModes
    ENDIF
 
    p%NAug = p%NDOF + 1
@@ -2398,6 +2401,10 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
    DO I = 1,p%NTwSSModes
       p%DOF_Flag(p%DOF_TSS(I)) = TwSSDOF(I)
       p%DOF_Desc(p%DOF_TSS(I)) = TRIM(TwrModeOrd(I))//' tower side-to-side bending mode DOF (internal DOF index = DOF_TSS'//TRIM(Num2LStr(I))//'), m'
+   END DO
+   DO I = 1,p%NTwTorModes   ! A2: modal path only (0 otherwise); requesting a mode IS enabling it
+      p%DOF_Flag(p%DOF_TTor(I)) = .TRUE.
+      p%DOF_Desc(p%DOF_TTor(I)) = TRIM(TwrModeOrd(I))//' tower torsion mode DOF (internal DOF index = DOF_TTor'//TRIM(Num2LStr(I))//'), rad'
    END DO
    p%DOF_Flag(DOF_Sg  ) = InputFileData%PtfmSgDOF
    p%DOF_Desc(DOF_Sg  ) = 'Platform horizontal surge translation DOF (internal DOF index = DOF_Sg), m'
@@ -2496,7 +2503,10 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
    ! legacy behavior. Consumers loop generically (DO I=1,p%NPH / p%NPM), so
    ! omitting/appending entries is order-safe (same precedent as the mode-3+
    ! append immediately below).
-   nExtraTwr = MAX(p%NTwFAModes-2,0) + MAX(p%NTwSSModes-2,0)
+   ! A2: torsion DOFs join every membership list the bending tower DOFs are in --
+   ! they rotate the tower top, so the hub and all blade elements ride on them.
+   ! p%NTwTorModes is identically 0 on the legacy path, keeping sizes byte-identical.
+   nExtraTwr = MAX(p%NTwFAModes-2,0) + MAX(p%NTwSSModes-2,0) + p%NTwTorModes
    nBaseFA   = MIN(p%NTwFAModes,2)
    nBaseSS   = MIN(p%NTwSSModes,2)
 
@@ -2587,7 +2597,7 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
       ENDDO
    ENDIF
 
-   IF ( nExtraTwr > 0 ) THEN   ! fix-round 3: modal-path mode-3+ tower DOFs
+   IF ( nExtraTwr > 0 ) THEN   ! fix-round 3: modal-path mode-3+ tower DOFs (A2: + torsion modes)
       DO I = 3, p%NTwFAModes
          idxPH = idxPH + 1
          p%PH(idxPH) = p%DOF_TFA(I)
@@ -2595,6 +2605,10 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
       DO I = 3, p%NTwSSModes
          idxPH = idxPH + 1
          p%PH(idxPH) = p%DOF_TSS(I)
+      END DO
+      DO I = 1, p%NTwTorModes
+         idxPH = idxPH + 1
+         p%PH(idxPH) = p%DOF_TTor(I)
       END DO
 
       DO K = 1,p%NumBl ! Loop through all blades
@@ -2606,6 +2620,10 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
          DO I = 3, p%NTwSSModes
             idxPM = idxPM + 1
             p%PM(K,idxPM) = p%DOF_TSS(I)
+         END DO
+         DO I = 1, p%NTwTorModes
+            idxPM = idxPM + 1
+            p%PM(K,idxPM) = p%DOF_TTor(I)
          END DO
       END DO
    END IF
@@ -3371,6 +3389,23 @@ SUBROUTINE SetTowerParameters( p, InputFileData, ErrStat, ErrMsg )
 
    END DO ! J
 
+      ! A2: torsion columns (modal path, TwTorModes > 0 only -- validation guarantees
+      ! TwGJStif/TwTorIner are allocated then). AdjGJSt is ALREADY applied to TwGJStif
+      ! at read time (ElastoDyn_IO); no further scaling here.
+   IF ( InputFileData%TwrShapeMod == 1_IntKi .AND. InputFileData%TwTorModes > 0_IntKi ) THEN
+      CALL AllocAry  ( p%StiffTTor, p%TwrNodes, 'StiffTTor', ErrStat, ErrMsg )
+      IF ( ErrStat /= ErrID_None ) RETURN
+      CALL AllocAry  ( p%InerTTor,  p%TwrNodes, 'InerTTor',  ErrStat, ErrMsg )
+      IF ( ErrStat /= ErrID_None ) RETURN
+      InterpInd = 1
+      DO J=1,p%TwrNodes
+         p%StiffTTor(J) = InterpStp( p%HNodesNorm(J), InputFileData%HtFract, InputFileData%TwGJStif,  InterpInd, InputFileData%NTwInpSt )
+         p%InerTTor (J) = InterpStp( p%HNodesNorm(J), InputFileData%HtFract, InputFileData%TwTorIner, InterpInd, InputFileData%NTwInpSt )
+      END DO ! J
+      p%StiffTTor = abs(p%StiffTTor)
+      p%InerTTor  = abs(p%InerTTor)
+   END IF
+
    DO J=1,InputFileData%NTwCMass
 
          ! Add contributions from concentrated masses. Find the tower element on which the concentrated mass is located.
@@ -3944,6 +3979,12 @@ SUBROUTINE Init_ContStates( x, p, InputFileData, OtherState, ErrStat, ErrMsg  )
          EXIT
       END IF
    END DO
+
+   DO I = 1,p%NTwTorModes       ! A2: initial tip twist goes to torsion mode 1 (psi(L)=1 normalization)
+      x%QT (p%DOF_TTor(I)) = 0.0
+      x%QDT(p%DOF_TTor(I)) = 0.0
+   END DO
+   IF ( p%NTwTorModes > 0_IntKi ) x%QT(p%DOF_TTor(1)) = InputFileData%TTDspTor
 
 
 
@@ -5418,6 +5459,15 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
          ! p%TwrFASF/p%TwrSSSF for J=1..p%TTopNode (see TwrModalShapes header).
       CALL TwrModalShapes( p, InputFileData, ErrStat, ErrMsg )
       IF ( ErrStat >= AbortErrLev ) RETURN
+         ! A2 TEMPORARY GUARD (removed by Task 3): the torsion DOF block is wired but the
+         ! torsion eigensolve/dynamics are not yet implemented -- a torsion-requesting deck
+         ! must die here, not run with unset psi shapes (the Task-1 probe showed the A1'
+         ! binary silently ignoring torsion; with DOF_TTor now live that would be worse).
+      IF ( p%NTwTorModes > 0_IntKi ) THEN
+         ErrStat = ErrID_Fatal
+         ErrMsg  = 'CalcTwrParams: Torsion eigensolve not yet implemented (A2 Task 3); set TwTorModes = 0.'
+         RETURN
+      END IF
    ELSE
          ! Legacy path (bit-exact, unchanged): repack the polynomial
          ! coefficients for looping over modes.
@@ -6441,6 +6491,7 @@ SUBROUTINE SetTowerDOFMap( p, ErrStat, ErrMsg )
    ErrMsg  = ''
    CALL AllocAry( p%DOF_TFA, p%NTwFAModes, 'p%DOF_TFA', ErrStat, ErrMsg ); IF (ErrStat >= AbortErrLev) RETURN
    CALL AllocAry( p%DOF_TSS, p%NTwSSModes, 'p%DOF_TSS', ErrStat, ErrMsg ); IF (ErrStat >= AbortErrLev) RETURN
+   CALL AllocAry( p%DOF_TTor, p%NTwTorModes, 'p%DOF_TTor', ErrStat, ErrMsg ); IF (ErrStat >= AbortErrLev) RETURN   ! A2 (size 0 legacy)
    CALL AllocAry( p%DOF_BP, MaxBl,        'p%DOF_BP', ErrStat, ErrMsg ); IF (ErrStat >= AbortErrLev) RETURN
    CALL AllocAry( p%DOF_BE, MaxBl, NumBE, 'p%DOF_BE', ErrStat, ErrMsg ); IF (ErrStat >= AbortErrLev) RETURN
    CALL AllocAry( p%DOF_BF, MaxBl, NumBF, 'p%DOF_BF', ErrStat, ErrMsg ); IF (ErrStat >= AbortErrLev) RETURN
@@ -6460,7 +6511,11 @@ SUBROUTINE SetTowerDOFMap( p, ErrStat, ErrMsg )
       idx = idx + 1
       p%DOF_TSS(I) = idx
    END DO
-   OffTw = idx - 10                   ! = NTwFAModes + NTwSSModes - 4
+   DO I = 1,p%NTwTorModes             ! A2: torsion block directly after all bending tower DOFs
+      idx = idx + 1
+      p%DOF_TTor(I) = idx
+   END DO
+   OffTw = idx - 10                   ! = NTwFAModes + NTwSSModes - 4 + NTwTorModes
 
    p%DOF_Yaw  = 11 + OffTw
    p%DOF_RFrl = 12 + OffTw
@@ -6479,7 +6534,7 @@ SUBROUTINE SetTowerDOFMap( p, ErrStat, ErrMsg )
    ! Tower block is contiguous ascending [7 .. 6+NTw], matching the legacy
    ! interleaved order (TFA1, TSS1, TFA2, TSS2).
    p%NPX = 3
-   p%NPF = 3 + p%NTwFAModes + p%NTwSSModes
+   p%NPF = 3 + p%NTwFAModes + p%NTwSSModes + p%NTwTorModes   ! A2: torsion is part of the tower set
    p%NPB = p%NPF
    p%NPN = p%NPF + 1
    p%NPR = p%NPF + 2
@@ -6497,8 +6552,8 @@ SUBROUTINE SetTowerDOFMap( p, ErrStat, ErrMsg )
 
    p%PX = (/ DOF_R, DOF_P, DOF_Y /)
    p%PF(1:3) = p%PX
-   DO I = 1, p%NTwFAModes + p%NTwSSModes
-      p%PF(3+I) = 6 + I               ! contiguous tower block
+   DO I = 1, p%NTwFAModes + p%NTwSSModes + p%NTwTorModes
+      p%PF(3+I) = 6 + I               ! contiguous tower block (bending then torsion, A2)
    END DO
    p%PB = p%PF
    p%PN = (/ p%PF, p%DOF_Yaw /)
