@@ -5553,6 +5553,14 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
          ENDDO       ! L - All tower DOFs in one direction
       ENDDO          ! I - through all tower DOFs in one direction
 
+      IF ( p%NTwTorModes > 0_IntKi ) THEN   ! A2: KTTor = int GJ psi'_i psi'_j dh (ports kane_torsion ktTor; torsional strain energy, psi' = index 1)
+         DO I = 1,p%NTwTorModes
+            DO L = 1,p%NTwTorModes
+               p%KTTor(I,L) = p%KTTor(I,L) + p%StiffTTor(J)*abs(p%DHNodes(J))*p%TwrTorSF(I,J,1)*p%TwrTorSF(L,J,1)
+            ENDDO
+         ENDDO
+      END IF
+
 
       ! Integrate to find the gravitational-term of the generalized stiffness of the tower.
       !   Modal path (item 9, 2026-07-18 REVISED, fix-round 2 Finding B): full
@@ -6250,7 +6258,7 @@ SUBROUTINE SetEnabledDOFIndexArrays( p )
    ENDIF
 
 
-   DO I = 7, 6 + p%NTwFAModes + p%NTwSSModes    ! all tower DOFs, ascending = legacy interleaved order
+   DO I = 7, 6 + p%NTwFAModes + p%NTwSSModes + p%NTwTorModes    ! all tower DOFs, ascending = legacy interleaved order (bending, then the A2 torsion block)
       IF ( p%DOF_Flag(I) )  THEN
          p%DOFs%NActvDOF = p%DOFs%NActvDOF + 1
          p%DOFs%NPCE     = p%DOFs%NPCE     + 1
@@ -6887,20 +6895,18 @@ SUBROUTINE TwrModalShapes( p, InputFileData, ErrStat, ErrMsg )
       CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
       IF ( ErrStat >= AbortErrLev ) RETURN
 
-         ! A2 TEMPORARY GUARD (removed by Task 4): the torsion eigensolve above is live, but
-         ! the runtime dynamics (PAngVel rows, polar inertia, KTTor/CTTor AugMat rows) are
-         ! not -- DOF_TTor's AugMat row would be singular and the solve would NaN. Abort
-         ! with the gate-3c observables in the message (check_freqs.py parses this line;
-         ! ES23.15E3 keeps full double precision for the 1e-6 comparison).
-      ErrMsg2 = 'A2Task3Gate: torsion dynamics not yet implemented (Task 4).'
+         ! A2 Task-4 note: the Task-3 temporary guard stood here; the runtime torsion
+         ! dynamics (PAngVel rows, polar inertia, KTTor/CTTor AugMat rows) are now live.
+         ! The gate-3c observables it reported are available via the check scripts'
+         ! banner line below (same full-precision format, informational only).
+      ErrMsg2 = 'A2 torsion eigensolve:'
       WRITE( NumStr, '(ES23.15E3)' ) p%TwrTorTipIzz
       ErrMsg2 = TRIM(ErrMsg2)//' TipIzz='//TRIM(ADJUSTL(NumStr))
       DO I = 1,p%NTwTorModes
          WRITE( NumStr, '(ES23.15E3)' ) p%TwrTorFreqFE(I)
          ErrMsg2 = TRIM(ErrMsg2)//' TorFreqFE('//TRIM(Num2LStr(I))//')='//TRIM(ADJUSTL(NumStr))
       END DO
-      CALL SetErrStat( ErrID_Fatal, TRIM(ErrMsg2), ErrStat, ErrMsg, RoutineName )
-      RETURN
+      CALL WrScr( TRIM(ErrMsg2) )
    END IF
 
 END SUBROUTINE TwrModalShapes
@@ -7522,6 +7528,7 @@ SUBROUTINE SetCoordSy( t, CoordSys, RtHSdat, BlPitch, p, x, ErrStat, ErrMsg )
    REAL(R8Ki)                   :: ThetaLyb                                        ! Blade deflection angle about the Lyb (n2) -axis at node J for blade K.
    REAL(R8Ki)                   :: ThetaOoP                                        ! Blade out-of-plane deflection angle at node J for blade K.
    REAL(R8Ki)                   :: ThetaSS                                         ! Tower side-to-side tilt deflection angle.
+   REAL(R8Ki)                   :: ThetaTor                                        ! Tower twist angle (A2; modal path, identically 0 when NTwTorModes=0).
    REAL(R8Ki)                   :: TransMat  (3,3)                                 ! The resulting transformation matrix due to three orthogonal rotations, (-).
 
    INTEGER(IntKi)               :: I                                               ! Loops through tower modes.
@@ -7581,8 +7588,12 @@ SUBROUTINE SetCoordSy( t, CoordSys, RtHSdat, BlPitch, p, x, ErrStat, ErrMsg )
       DO I = 1,p%NTwSSModes
          ThetaSS = ThetaSS + p%TwrSSSF(I,J       ,1)*x%QT(p%DOF_TSS(I))
       END DO
+      ThetaTor = 0.0_R8Ki
+      DO I = 1,p%NTwTorModes   ! A2: twist about the tower (a2) axis; psi VALUE, not slope
+         ThetaTor = ThetaTor + p%TwrTorSF(I,J      ,0)*x%QT(p%DOF_TTor(I))
+      END DO
 
-      CALL SmllRotTrans( 'tower deflection (ElastoDyn SetCoordSy)', ThetaSS, 0.0_R8Ki, ThetaFA, TransMat, ErrStat=ErrStat2, ErrMsg=ErrMsg2 )   ! Get the transformation matrix, TransMat, from tower-base to tower element-fixed coordinate systems.
+      CALL SmllRotTrans( 'tower deflection (ElastoDyn SetCoordSy)', ThetaSS, ThetaTor, ThetaFA, TransMat, ErrStat=ErrStat2, ErrMsg=ErrMsg2 )   ! Get the transformation matrix, TransMat, from tower-base to tower element-fixed coordinate systems.
          CALL CheckError( ErrStat2, ErrMsg2 )
          IF (ErrStat >= AbortErrLev) RETURN
 
@@ -7604,8 +7615,12 @@ SUBROUTINE SetCoordSy( t, CoordSys, RtHSdat, BlPitch, p, x, ErrStat, ErrMsg )
    DO I = 1,p%NTwSSModes
       ThetaSS = ThetaSS + p%TwrSSSF(I,p%TTopNode,1)*x%QT(p%DOF_TSS(I))
    END DO
+   ThetaTor   = 0.0_R8Ki
+   DO I = 1,p%NTwTorModes   ! A2: tower-top twist, psi(L)=1 normalization
+      ThetaTor = ThetaTor + p%TwrTorSF(I,p%TTopNode,0)*x%QT(p%DOF_TTor(I))
+   END DO
 
-   CALL SmllRotTrans( 'tower deflection (ElastoDyn SetCoordSy)', ThetaSS, 0.0_R8Ki, ThetaFA, TransMat, ErrStat=ErrStat2, ErrMsg=ErrMsg2 )   ! Get the transformation matrix, TransMat, from tower-base to tower-top/base-plate coordinate systems.
+   CALL SmllRotTrans( 'tower deflection (ElastoDyn SetCoordSy)', ThetaSS, ThetaTor, ThetaFA, TransMat, ErrStat=ErrStat2, ErrMsg=ErrMsg2 )   ! Get the transformation matrix, TransMat, from tower-base to tower-top/base-plate coordinate systems.
       CALL CheckError( ErrStat2, ErrMsg2 )
       IF (ErrStat >= AbortErrLev) RETURN
 
@@ -8311,6 +8326,7 @@ SUBROUTINE CalculateAngularPosVelPAcc( p, x, CoordSys, RtHSdat, ErrStat, ErrMsg 
    REAL(R8Ki)                   :: TransMat (3,3)                                  ! Orientation matrix for the platform (-).
    REAL(R8Ki)                   :: ThetaFA                                         ! Tower fore-aft tilt deflection angle.
    REAL(R8Ki)                   :: ThetaSS                                         ! Tower side-to-side tilt deflection angle.
+   REAL(R8Ki)                   :: ThetaTor                                        ! Tower twist angle (A2; modal path, identically 0 when NTwTorModes=0).
 
    INTEGER(IntKi)               :: ErrStat2                      ! Temporary error status
    CHARACTER(ErrMsgLen)         :: ErrMsg2                       ! Temporary error message
@@ -8346,6 +8362,9 @@ SUBROUTINE CalculateAngularPosVelPAcc( p, x, CoordSys, RtHSdat, ErrStat, ErrMsg 
    DO I = 1,p%NTwSSModes
       RtHSdat%PAngVelEB(p%DOF_TSS(I),0,:) =  p%TwrSSSF(I,p%TTopNode,1)*CoordSys%a1
    END DO
+   DO I = 1,p%NTwTorModes   ! A2: twist about the undeflected tower axis a2 (decoupling theorem; ports kane_torsion partial velocities, psi VALUE at the top)
+      RtHSdat%PAngVelEB(p%DOF_TTor(I),0,:) = p%TwrTorSF(I,p%TTopNode,0)*CoordSys%a2
+   END DO
    RtHSdat%AngVelEB                =  RtHSdat%AngVelEX
    RtHSdat%AngPosXB                =  0.0
    DO I = 1,MAX(p%NTwFAModes,p%NTwSSModes)
@@ -8357,6 +8376,10 @@ SUBROUTINE CalculateAngularPosVelPAcc( p, x, CoordSys, RtHSdat, ErrStat, ErrMsg 
          RtHSdat%AngVelEB = RtHSdat%AngVelEB + x%QDT(p%DOF_TSS(I))*RtHSdat%PAngVelEB(p%DOF_TSS(I),0,:)
          RtHSdat%AngPosXB = RtHSdat%AngPosXB + x%QT (p%DOF_TSS(I))*RtHSdat%PAngVelEB(p%DOF_TSS(I),0,:)
       END IF
+   END DO
+   DO I = 1,p%NTwTorModes   ! A2
+      RtHSdat%AngVelEB = RtHSdat%AngVelEB + x%QDT(p%DOF_TTor(I))*RtHSdat%PAngVelEB(p%DOF_TTor(I),0,:)
+      RtHSdat%AngPosXB = RtHSdat%AngPosXB + x%QT (p%DOF_TTor(I))*RtHSdat%PAngVelEB(p%DOF_TTor(I),0,:)
    END DO
 
    RtHSdat%PAngVelEN(       :,0,:)= RtHSdat%PAngVelEB(:,0,:)
@@ -8408,10 +8431,16 @@ ENDIF
    DO I = 1,p%NTwSSModes
       RtHSdat%PAngVelEB(p%DOF_TSS(I),1,:) = CROSS_PRODUCT(   RtHSdat%AngVelEX,   RtHSdat%PAngVelEB(p%DOF_TSS(I),0,:) )
    END DO
+   DO I = 1,p%NTwTorModes   ! A2
+      RtHSdat%PAngVelEB(p%DOF_TTor(I),1,:) = CROSS_PRODUCT(   RtHSdat%AngVelEX,   RtHSdat%PAngVelEB(p%DOF_TTor(I),0,:) )
+   END DO
    RtHSdat%AngAccEBt               =                  RtHSdat%AngAccEXt
    DO I = 1,MAX(p%NTwFAModes,p%NTwSSModes)
       IF ( I <= p%NTwFAModes ) RtHSdat%AngAccEBt = RtHSdat%AngAccEBt + x%QDT(p%DOF_TFA(I))*RtHSdat%PAngVelEB(p%DOF_TFA(I),1,:)
       IF ( I <= p%NTwSSModes ) RtHSdat%AngAccEBt = RtHSdat%AngAccEBt + x%QDT(p%DOF_TSS(I))*RtHSdat%PAngVelEB(p%DOF_TSS(I),1,:)
+   END DO
+   DO I = 1,p%NTwTorModes   ! A2
+      RtHSdat%AngAccEBt = RtHSdat%AngAccEBt + x%QDT(p%DOF_TTor(I))*RtHSdat%PAngVelEB(p%DOF_TTor(I),1,:)
    END DO
 
    RtHSdat%PAngVelEN(       :,1,:) =                 RtHSdat%PAngVelEB(:,1,:)
@@ -8508,6 +8537,9 @@ ENDIF
       DO I = 1,p%NTwSSModes
          RtHSdat%PAngVelEF (J,p%DOF_TSS(I),0,:) =  p%TwrSSSF(I,J,1)*CoordSys%a1
       END DO
+      DO I = 1,p%NTwTorModes   ! A2: element twist rate about a2 (psi VALUE at node J; ports kane_torsion tower-slice partial velocities)
+         RtHSdat%PAngVelEF (J,p%DOF_TTor(I),0,:) = p%TwrTorSF(I,J,0)*CoordSys%a2
+      END DO
 
       RtHSdat%PAngVelEF (J,       :,1,:) = RtHSdat%PAngVelEX(:,1,:)
       DO I = 1,p%NTwFAModes
@@ -8515,6 +8547,9 @@ ENDIF
       END DO
       DO I = 1,p%NTwSSModes
          RtHSdat%PAngVelEF (J,p%DOF_TSS(I),1,:) = CROSS_PRODUCT(  RtHSdat%AngVelEX  ,  RtHSdat%PAngVelEF(J,p%DOF_TSS(I),0,:) )
+      END DO
+      DO I = 1,p%NTwTorModes   ! A2
+         RtHSdat%PAngVelEF (J,p%DOF_TTor(I),1,:) = CROSS_PRODUCT(  RtHSdat%AngVelEX  ,  RtHSdat%PAngVelEF(J,p%DOF_TTor(I),0,:) )
       END DO
 
 
@@ -8530,6 +8565,10 @@ ENDIF
             RtHSdat%AngPosXF (:,J) = RtHSdat%AngPosXF (:,J) + x%QT (p%DOF_TSS(I))*RtHSdat%PAngVelEF(J,p%DOF_TSS(I),0,:)
          END IF
       END DO
+      DO I = 1,p%NTwTorModes   ! A2
+         RtHSdat%AngVelEF (:,J) = RtHSdat%AngVelEF (:,J) + x%QDT(p%DOF_TTor(I))*RtHSdat%PAngVelEF(J,p%DOF_TTor(I),0,:)
+         RtHSdat%AngPosXF (:,J) = RtHSdat%AngPosXF (:,J) + x%QT (p%DOF_TTor(I))*RtHSdat%PAngVelEF(J,p%DOF_TTor(I),0,:)
+      END DO
 
       !RtHSdat%AngPosEF (:,J)            =  RtHSdat%AngPosEX  + RtHSdat%AngPosXF(:,J) ! LW: This is no longer right with large Ptfm Rotation
       ThetaSS = 0.0_R8Ki
@@ -8540,7 +8579,11 @@ ENDIF
       DO I = 1,p%NTwFAModes
          ThetaFA = ThetaFA - p%TwrFASF(I,J,1)*x%QT(p%DOF_TFA(I))
       END DO
-      CALL SmllRotTrans('tower element rotation',ThetaSS,-ThetaFA,0.0_R8Ki,TransMat,'',ErrStat2,ErrMsg2)
+      ThetaTor = 0.0_R8Ki
+      DO I = 1,p%NTwTorModes   ! A2: this call is in the output (Z-up) frame -- twist is the Z (third) slot
+         ThetaTor = ThetaTor + p%TwrTorSF(I,J,0)*x%QT(p%DOF_TTor(I))
+      END DO
+      CALL SmllRotTrans('tower element rotation',ThetaSS,-ThetaFA,ThetaTor,TransMat,'',ErrStat2,ErrMsg2)
       CALL SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
       if (ErrStat>=AbortErrLev) then
          return
@@ -8551,6 +8594,9 @@ ENDIF
       DO I = 1,MAX(p%NTwFAModes,p%NTwSSModes)
          IF ( I <= p%NTwFAModes ) RtHSdat%AngAccEFt(:,J) = RtHSdat%AngAccEFt(:,J) + x%QDT(p%DOF_TFA(I))*RtHSdat%PAngVelEF(J,p%DOF_TFA(I),1,:)
          IF ( I <= p%NTwSSModes ) RtHSdat%AngAccEFt(:,J) = RtHSdat%AngAccEFt(:,J) + x%QDT(p%DOF_TSS(I))*RtHSdat%PAngVelEF(J,p%DOF_TSS(I),1,:)
+      END DO
+      DO I = 1,p%NTwTorModes   ! A2
+         RtHSdat%AngAccEFt(:,J) = RtHSdat%AngAccEFt(:,J) + x%QDT(p%DOF_TTor(I))*RtHSdat%PAngVelEF(J,p%DOF_TTor(I),1,:)
       END DO
 
    END DO ! J
@@ -9743,6 +9789,7 @@ SUBROUTINE FillAugMat( p, x, CoordSys, u, HSSBrTrq, RtHSdat, AugMat )
    REAL(ReKi)                   :: GBoxTrq                                         ! Gearbox torque on the LSS side in N-m (calculated from inputs and parameters).
    REAL(ReKi)                   :: GBoxEffFac2                                     ! A second gearbox efficiency factor = ( 1 / GBoxEff^SgnPrvLSTQ - 1 )
    REAL(R8Ki)                   :: TmpRHS                                          ! Accumulator for the tower elasticity/damping RHS terms (kind matches AugMat).
+   REAL(ReKi)                   :: ElmntTorIner                                    ! A2: polar rotary inertia of tower element J about a2, InerTTor(J)*DH [kg m^2].
 
    INTEGER(IntKi)               :: I                                               ! Loops through some or all of the DOFs
    INTEGER(IntKi)               :: J                                               ! Counter for elements
@@ -9926,16 +9973,38 @@ SUBROUTINE FillAugMat( p, x, CoordSys, u, HSSBrTrq, RtHSdat, AugMat )
          ENDDO                 ! I - All active (enabled) tower DOFs greater than or equal to L
       ENDDO                    ! L - All active (enabled) tower DOFs that contribute to the QD2T-related linear accelerations of the tower
 
+      ! A2: distributed polar rotary inertia of tower element J about the tower (a2)
+      ! axis -- ports kane_torsion mtTor_notip and its rate terms. Separate guarded
+      ! statements (never folded into the legacy expressions) so the legacy/bending
+      ! paths stay bit-exact; the a2 projection keeps bending (Rayleigh) rotary
+      ! inertia out -- ED has never modeled it. No gravity term: Appendix B proved
+      ! gravity symbolically absent from the torsion equation (no KTTorGrav analogue).
+      IF ( p%NTwTorModes > 0_IntKi ) THEN
+         ElmntTorIner = p%InerTTor(J)*ABS(p%DHNodes(J))
+         DO L = 1,p%DOFs%NPTTE
+            DO I = L,p%DOFs%NPTTE
+               AugMat(p%DOFs%PTTE(I),p%DOFs%PTTE(L)) = AugMat(p%DOFs%PTTE(I),p%DOFs%PTTE(L))                        &
+                     + ElmntTorIner*DOT_PRODUCT( RtHSdat%PAngVelEF(J,p%DOFs%PTTE(I),0,:), CoordSys%a2 )             &  ! [C(q,t)]T polar-inertia block (a2 dyad)
+                                   *DOT_PRODUCT( RtHSdat%PAngVelEF(J,p%DOFs%PTTE(L),0,:), CoordSys%a2 )
+            ENDDO
+         ENDDO
+      END IF
+
       TmpVec1 = ( RtHSdat%FTHydrot(:,J) )*abs(p%DHNodes(J)) &
               - p%TElmntMass(J)*( p%Gravity*CoordSys%z2 + RtHSdat%LinAccETt(:,J) )          ! The portion of FrcT0Trbt associated with tower element J
       TmpVec3 = ( RtHSdat%MFHydrot(:,J) )*abs(p%DHNodes(J))             ! The external moment applied to tower element J
+      IF ( p%NTwTorModes > 0_IntKi ) THEN
+         ! A2: rotary-inertia remainder moment (everything-but-QD2T angular acceleration,
+         ! a2-projected) rides the existing PAngVelEF dot product below via TmpVec3.
+         TmpVec3 = TmpVec3 - ElmntTorIner*DOT_PRODUCT( RtHSdat%AngAccEFt(:,J), CoordSys%a2 )*CoordSys%a2
+      END IF
       DO I = 1,p%DOFs%NPTTE    ! Loop through all active (enabled) tower DOFs that contribute to the QD2T-related linear accelerations of the tower
             AugMat(p%DOFs%PTTE(I),        p%NAug) = AugMat(p%DOFs%PTTE(I),   p%NAug)                         &                 ! {-f(qd,q,t)}T + {-f(qd,q,t)}GravT + {-f(qd,q,t)}AeroT + {-f(qd,q,t)}HydroT
                                                   +  DOT_PRODUCT( RtHSdat%PLinVelET(J,p%DOFs%PTTE(I),0,:), TmpVec1        ) &  ! NOTE: TmpVec1 is still the portion of FrcT0Trbt associated with tower element J
                                                   +  DOT_PRODUCT( RtHSdat%PAngVelEF(J,p%DOFs%PTTE(I),0,:), TmpVec3        )    !       and TmpVec3 is still the total external moment to tower element J
       ENDDO                    ! I - All active (enabled) tower DOFs that contribute to the QD2T-related linear accelerations of the tower
 
-   ENDDO ! J - Tower nodes / elements   
+   ENDDO ! J - Tower nodes / elements
    
    !..................................................................................................................................
    ! If the associated DOFs are enabled, add the tower elasticity and damping forces to the forcing vector (these portions can't be
@@ -9964,6 +10033,18 @@ SUBROUTINE FillAugMat( p, x, CoordSys, u, HSSBrTrq, RtHSdat, AugMat )
             TmpRHS = TmpRHS - p%CTSS(I,L)*x%QDT(p%DOF_TSS(L))
          END DO
          AugMat(p%DOF_TSS(I),p%NAug) = TmpRHS
+      ENDIF
+   END DO
+   DO I = 1,p%NTwTorModes   ! A2: torsion elasticity + damping rows -- ports ktTor (int GJ psi'_i psi'_j) / ctTor (Task-5 with-tip calibration)
+      IF ( p%DOF_Flag(p%DOF_TTor(I)) )  THEN
+         TmpRHS = AugMat(p%DOF_TTor(I),p%NAug)
+         DO L = 1,p%NTwTorModes
+            TmpRHS = TmpRHS - p%KTTor(I,L)*x%QT( p%DOF_TTor(L))
+         END DO
+         DO L = 1,p%NTwTorModes
+            TmpRHS = TmpRHS - p%CTTor(I,L)*x%QDT(p%DOF_TTor(L))
+         END DO
+         AugMat(p%DOF_TTor(I),p%NAug) = TmpRHS
       ENDIF
    END DO
    
@@ -10049,6 +10130,21 @@ SUBROUTINE FillAugMat( p, x, CoordSys, u, HSSBrTrq, RtHSdat, AugMat )
             AugMat(p%DOF_TSS(M),         p%NAug) = AugMat(p%DOF_TSS(M),    p%NAug)                                  &
                                              +  DOT_PRODUCT( RtHSdat%PLinVelEO(p%DOF_TSS(M),0,:), RtHSdat%FrcONcRtt  ) &   ! {-f(qd,q,t)}N + {-f(qd,q,t)}GravN + {-f(qd,q,t)}R + {-f(qd,q,t)}GravR + {-f(qd,q,t)}G + {-f(qd,q,t)}H + {-f(qd,q,t)}GravH + {-f(qd,q,t)}B + {-f(qd,q,t)}GravB + {-f(qd,q,t)}AeroB + {-f(qd,q,t)}A + {-f(qd,q,t)}GravA + {-f(qd,q,t)}AeroA
                                              +  DOT_PRODUCT( RtHSdat%PAngVelEB(p%DOF_TSS(M),0,:), RtHSdat%MomBNcRtt  )
+      ENDIF
+   END DO
+
+   DO M = 1,p%NTwTorModes   ! A2: torsion columns of the nacelle/rotor partial loads -- the B.6 full-coupling
+      IF ( p%DOF_Flag (p%DOF_TTor(M)) )  THEN   ! tip terms ride PAngVelEB(DOF_TTor)=psi(L)*a2 (PLinVelEO(DOF_TTor)=0, on-axis; kept for structural symmetry with the bending blocks). Omitting this block leaves the torsion COLUMN without the coupling its ROW partners have -> indefinite mass matrix -> the monotonic FA blow-up observed in the Task-4 smoke.
+         DO I = p%DOFs%Diag(p%DOF_TTor(M)),p%DOFs%NActvDOF   ! Loop through all active (enabled) DOFs on or below the diagonal
+            AugMat(p%DOFs%SrtPS(I),p%DOF_TTor(M)) = AugMat(p%DOFs%SrtPS(I),p%DOF_TTor(M))                            &
+                                             -  DOT_PRODUCT( RtHSdat%PLinVelEO(p%DOF_TTor(M),0,:),       &
+                                                             RtHSdat%PFrcONcRt(:,p%DOFs%SrtPS(I)) ) &                          ! [C(q,t)]N + [C(q,t)]R + [C(q,t)]G + [C(q,t)]H + [C(q,t)]B + [C(q,t)]A
+                                             -  DOT_PRODUCT( RtHSdat%PAngVelEB(p%DOF_TTor(M),0,:),       &
+                                                             RtHSdat%PMomBNcRt(:,p%DOFs%SrtPS(I)) )
+         ENDDO                            ! I - All active (enabled) DOFs on or below the diagonal
+            AugMat(p%DOF_TTor(M),         p%NAug) = AugMat(p%DOF_TTor(M),    p%NAug)                                 &
+                                             +  DOT_PRODUCT( RtHSdat%PLinVelEO(p%DOF_TTor(M),0,:), RtHSdat%FrcONcRtt  ) &   ! {-f(qd,q,t)}N + ... (same accounting as the bending rows above)
+                                             +  DOT_PRODUCT( RtHSdat%PAngVelEB(p%DOF_TTor(M),0,:), RtHSdat%MomBNcRtt  )
       ENDIF
    END DO
 
@@ -12670,6 +12766,15 @@ subroutine ED_InitVars(u, p, x, y, m, Vars, InputFileData, Linearize, ErrStat, E
                      Perturb=TwrModePerturbFact(i) * D2R_D * p%TwrFlexL, &
                      LinNames=[trim(TwrModeOrd(i))//' tower side-to-side bending mode DOF (internal DOF index = DOF_TSS'//trim(Num2LStr(i))//'), m'], &
                      Active=TwSSDOF(i))
+   end do
+
+   do i = 1, p%NTwTorModes   ! A2: torsion states directly after the bending tower block, before yaw (matches SetTowerDOFMap ordering)
+      call MV_AddVar(Vars%x, 'TowerTor'//trim(Num2LStr(i)), FieldAngularDisp, &
+                     DL=DatLoc(ED_x_QT), iAry=p%DOF_TTor(i), &
+                     Flags=VF_DerivOrder2, &
+                     Perturb=2.0_R8Ki * D2R_D, &
+                     LinNames=[trim(TwrModeOrd(i))//' tower torsion mode DOF (internal DOF index = DOF_TTor'//trim(Num2LStr(i))//'), rad'], &
+                     Active=.true.)
    end do
 
    call MV_AddVar(Vars%x, 'NacelleYaw', FieldAngularDisp, &
