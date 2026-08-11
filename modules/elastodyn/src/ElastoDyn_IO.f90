@@ -2167,6 +2167,16 @@ SUBROUTINE ReadTowerFile( TwrFile, InputFileData, UnEc, ErrStat, ErrMsg )
          RETURN
       END IF
 
+      ! The legacy shape model has exactly 2 fore-aft + 2 side-to-side polynomial
+      ! modes and no torsion; the mode-count inputs are IGNORED on that path (the
+      ! lines exist only to keep the file fixed-length), so overwrite them with the
+      ! effective values rather than making the user match them.
+   IF ( InputFileData%TwrShapeMod == TwrShape_Legacy ) THEN
+      InputFileData%TwFAModes  = 2_IntKi
+      InputFileData%TwSSModes  = 2_IntKi
+      InputFileData%TwTorModes = 0_IntKi
+   END IF
+
       ! Guard against negative counts before allocating (full range/consistency
       ! validation happens in ValidateTowerData).
    IF ( InputFileData%TwFAModes < 0_IntKi .OR. InputFileData%TwSSModes < 0_IntKi .OR. InputFileData%TwTorModes < 0_IntKi ) THEN
@@ -4264,16 +4274,8 @@ SUBROUTINE ValidateTowerData ( InputFileData, ErrStat, ErrMsg )
    IF ( InputFileData%TwSSModes < 0_IntKi ) CALL SetErrStat( ErrID_Fatal, 'TwSSModes must be greater than or equal to zero.', ErrStat, ErrMsg, RoutineName )
    IF ( InputFileData%TwTorModes < 0_IntKi ) CALL SetErrStat( ErrID_Fatal, 'TwTorModes must be greater than or equal to zero.', ErrStat, ErrMsg, RoutineName )
 
-   IF ( InputFileData%TwrShapeMod == TwrShape_Legacy ) THEN
-
-      IF ( InputFileData%TwFAModes /= 2_IntKi .OR. InputFileData%TwSSModes /= 2_IntKi ) THEN
-         CALL SetErrStat( ErrID_Fatal, 'TwFAModes and TwSSModes must both be 2 when TwrShapeMod=1 (legacy 2-mode polynomial shapes).', ErrStat, ErrMsg, RoutineName )
-      END IF
-      IF ( InputFileData%TwTorModes /= 0_IntKi ) THEN
-         CALL SetErrStat( ErrID_Fatal, 'TwTorModes must be 0 when TwrShapeMod=1; tower torsion requires TwrShapeMod=2 (modal N-mode eigensolve).', ErrStat, ErrMsg, RoutineName )
-      END IF
-
-   ELSE  ! TwrShapeMod == TwrShape_Modal
+   IF ( InputFileData%TwrShapeMod /= TwrShape_Legacy ) THEN  ! modal-only checks; on the
+      ! legacy path the mode-count inputs were ignored and overwritten with 2/2/0 at read.
 
       IF ( InputFileData%TwFAModes + InputFileData%TwSSModes < 1_IntKi ) THEN
          CALL SetErrStat( ErrID_Fatal, 'TwFAModes + TwSSModes must be at least 1 for TwrShapeMod=2 (modal).', ErrStat, ErrMsg, RoutineName )

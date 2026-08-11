@@ -198,9 +198,9 @@ typedef	^	ED_InputFile	CHARACTER(ChanLen)	OutList	{:}	-	-	"List of user-requeste
 
 # ..... Tower Input file data ...........................................................................................................
 typedef	^	ED_InputFile	IntKi	TwrShapeMod	-	-	-	"Tower-shape model switch {1: legacy 2-mode polynomial, 2: modal N-mode eigensolve}"	-
-typedef	^	ED_InputFile	IntKi	TwFAModes	-	-	-	"Number of tower fore-aft modes requested (must be 2 when TwrShapeMod=1)"	-
-typedef	^	ED_InputFile	IntKi	TwSSModes	-	-	-	"Number of tower side-to-side modes requested (must be 2 when TwrShapeMod=1)"	-
-typedef	^	ED_InputFile	IntKi	TwTorModes	-	-	-	"Number of tower torsion modes requested (must be 0 when TwrShapeMod=1)"	-
+typedef	^	ED_InputFile	IntKi	TwFAModes	-	-	-	"Number of tower fore-aft modes requested (ignored when TwrShapeMod=1: legacy always uses 2)"	-
+typedef	^	ED_InputFile	IntKi	TwSSModes	-	-	-	"Number of tower side-to-side modes requested (ignored when TwrShapeMod=1: legacy always uses 2)"	-
+typedef	^	ED_InputFile	IntKi	TwTorModes	-	-	-	"Number of tower torsion modes requested (0=off; ignored when TwrShapeMod=1: legacy always uses 0)"	-
 typedef	^	ED_InputFile	IntKi	NTwInpSt	-	-	-	"Number of tower input stations"	-
 typedef	^	ED_InputFile	ReKi	TwrFADmp	{:}	-	-	"Tower fore-aft structural damping ratios, one per fore-aft mode"	%
 typedef	^	ED_InputFile	ReKi	TwrSSDmp	{:}	-	-	"Tower side-to-side structural damping ratios, one per side-to-side mode"	%
