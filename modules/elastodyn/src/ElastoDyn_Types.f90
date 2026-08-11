@@ -128,7 +128,7 @@ IMPLICIT NONE
     REAL(ReKi)  :: NacYaw = 0.0_ReKi      !< Initial nacelle-yaw angle [radians]
     REAL(ReKi)  :: TTDspFA = 0.0_ReKi      !< Initial fore-aft tower-top displacement [meters]
     REAL(ReKi)  :: TTDspSS = 0.0_ReKi      !< Initial side-to-side tower-top displacement [meters]
-    REAL(ReKi)  :: TTDspTor = 0.0      !< Initial tower-top twist (modal path, TwTorModes>0 only) [radians]
+    REAL(ReKi)  :: TTDspTor = 0.0      !< Initial tower-top twist (used only when TwTorModes>0) [radians]
     REAL(ReKi)  :: PtfmSurge = 0.0_ReKi      !< Initial horizontal surge translational displacement of platform [meters]
     REAL(ReKi)  :: PtfmSway = 0.0_ReKi      !< Initial horizontal sway translational displacement of platform [meters]
     REAL(ReKi)  :: PtfmHeave = 0.0_ReKi      !< Initial vertical heave translational displacement of platform [meters]
@@ -217,27 +217,23 @@ IMPLICIT NONE
     INTEGER(IntKi) , DIMENSION(1:9)  :: BldGagNd = 0_IntKi      !< Nodes closest to the blade strain gages [-]
     INTEGER(IntKi)  :: NumOuts = 0_IntKi      !< Number of parameters in the output list (number of outputs requested) [-]
     CHARACTER(ChanLen) , DIMENSION(:), ALLOCATABLE  :: OutList      !< List of user-requested output channels [-]
-    INTEGER(IntKi)  :: TwrShapeMod = 0_IntKi      !< Tower-shape model switch {0: legacy 2-mode polynomial, 1: modal N-mode eigensolve} [-]
-    INTEGER(IntKi)  :: TwFAModes = 0_IntKi      !< Number of tower fore-aft modes requested (modal path only) [-]
-    INTEGER(IntKi)  :: TwSSModes = 0_IntKi      !< Number of tower side-to-side modes requested (modal path only) [-]
-    INTEGER(IntKi)  :: TwTorModes = 0_IntKi      !< Number of tower torsion modes requested (modal path only; parsed now, consumed by A2) [-]
+    INTEGER(IntKi)  :: TwrShapeMod = 0_IntKi      !< Tower-shape model switch {1: legacy 2-mode polynomial, 2: modal N-mode eigensolve} [-]
+    INTEGER(IntKi)  :: TwFAModes = 0_IntKi      !< Number of tower fore-aft modes requested (must be 2 when TwrShapeMod=1) [-]
+    INTEGER(IntKi)  :: TwSSModes = 0_IntKi      !< Number of tower side-to-side modes requested (must be 2 when TwrShapeMod=1) [-]
+    INTEGER(IntKi)  :: TwTorModes = 0_IntKi      !< Number of tower torsion modes requested (must be 0 when TwrShapeMod=1) [-]
     INTEGER(IntKi)  :: NTwInpSt = 0_IntKi      !< Number of tower input stations [-]
-    REAL(ReKi) , DIMENSION(1:2)  :: TwrFADmp = 0.0_ReKi      !< Tower fore-aft structural damping ratios [%]
-    REAL(ReKi) , DIMENSION(1:2)  :: TwrSSDmp = 0.0_ReKi      !< Tower side-to-side structural damping ratios [%]
-    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrFADmpM      !< Tower fore-aft structural damping ratios, per mode (modal path only) [%]
-    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrSSDmpM      !< Tower side-to-side structural damping ratios, per mode (modal path only) [%]
-    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrTorDmp      !< Tower torsion structural damping ratios, per mode (modal path only; parsed now, consumed by A2) [%]
-    REAL(ReKi) , DIMENSION(1:2)  :: FAStTunr = 0.0_ReKi      !< Tower fore-aft modal stiffness tuners [-]
-    REAL(ReKi) , DIMENSION(1:2)  :: SSStTunr = 0.0_ReKi      !< Tower side-to-side modal stiffness tuners [-]
-    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: FAStTunrM      !< Tower fore-aft modal stiffness tuners, per mode (modal path only) [-]
-    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: SSStTunrM      !< Tower side-to-side modal stiffness tuners, per mode (modal path only) [-]
-    REAL(ReKi)  :: AdjGJSt = 0.0_ReKi      !< Factor to adjust tower torsional stiffness (modal path, torsion columns only) [-]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrFADmp      !< Tower fore-aft structural damping ratios, one per fore-aft mode [%]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrSSDmp      !< Tower side-to-side structural damping ratios, one per side-to-side mode [%]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrTorDmp      !< Tower torsion structural damping ratios, one per torsion mode (line always present; values unused when TwTorModes=0) [%]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: FAStTunr      !< Tower fore-aft modal stiffness tuners, one per fore-aft mode [-]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: SSStTunr      !< Tower side-to-side modal stiffness tuners, one per side-to-side mode [-]
+    REAL(ReKi)  :: AdjGJSt = 0.0_ReKi      !< Factor to adjust tower torsional stiffness (line always present; applied only when the TwGJStif column is present) [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: HtFract      !< Fractional height of the flexible portion of tower for a given input station [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TMassDen      !< Tower mass density for a given input station [kg/m]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwFAStif      !< Tower fore-aft stiffness for a given input station [Nm^2]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwSSStif      !< Tower side-to-side stiffness for a given input station [Nm^2]
-    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwGJStif      !< Tower torsional stiffness for a given input station (modal path, torsion columns only) [Nm^2]
-    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwTorIner      !< Tower torsional mass moment of inertia per unit length for a given input station (modal path, torsion columns only) [kg-m]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwGJStif      !< Tower torsional stiffness for a given input station (optional table column; required when TwTorModes>0) [Nm^2]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwTorIner      !< Tower torsional mass moment of inertia per unit length for a given input station (optional table column; required when TwTorModes>0) [kg-m]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwFAM1Sh      !< Tower fore-aft mode-1 shape coefficients [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwFAM2Sh      !< Tower fore-aft mode-2 shape coefficients [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwSSM1Sh      !< Tower side-to-side mode-1 shape coefficients [-]
@@ -569,7 +565,7 @@ IMPLICIT NONE
     INTEGER(IntKi)  :: NTwFAModes = 0_IntKi      !< Number of tower fore-aft bending modes [-]
     INTEGER(IntKi)  :: NTwSSModes = 0_IntKi      !< Number of tower side-to-side bending modes [-]
     INTEGER(IntKi)  :: NTwTorModes = 0_IntKi      !< Number of tower torsion modes (modal path only; 0 on the legacy path) [-]
-    INTEGER(IntKi)  :: TwrShapeMod = 0_IntKi      !< Tower-shape model switch, copied from InputFileData for runtime/summary use {0: legacy 2-mode polynomial, 1: modal N-mode eigensolve} [-]
+    INTEGER(IntKi)  :: TwrShapeMod = 0_IntKi      !< Tower-shape model switch, copied from InputFileData for runtime/summary use {1: legacy 2-mode polynomial, 2: modal N-mode eigensolve} [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrFAFreqFE      !< Modal path: FE-solve fore-aft tower natural frequencies (Task 6 summary table) [Hz]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrSSFreqFE      !< Modal path: FE-solve side-to-side tower natural frequencies (Task 6 summary table) [Hz]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrFAFreqED      !< Modal path: downstream ED-metric (full MTFA, KTFA+KTFAGrav) tower natural frequencies, item 8c (Task 6 summary table) [Hz]
@@ -586,8 +582,8 @@ IMPLICIT NONE
     REAL(ReKi)  :: TwrSSTipM = 0.0_ReKi      !< Modal path: tip mass used to enrich MTSS, TwrTipInertia (Task 6 summary table) [kg]
     REAL(ReKi)  :: TwrSSTipS = 0.0_ReKi      !< Modal path: tip static moment used to enrich MTSS, TwrTipInertia (Task 6 summary table) [kg]
     REAL(ReKi)  :: TwrSSTipI = 0.0_ReKi      !< Modal path: tip rotary inertia used to enrich MTSS, TwrTipInertia (Task 6 summary table) [kg]
-    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrFADelivZeta      !< Modal path: item-9 delivered damping ratio per retained fore-aft mode (state-matrix MAC-paired gate; should equal the requested TwrFADmpM/100 to 1e-6) (Task 6 summary table) [-]
-    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrSSDelivZeta      !< Modal path: item-9 delivered damping ratio per retained side-to-side mode (state-matrix MAC-paired gate; should equal the requested TwrSSDmpM/100 to 1e-6) (Task 6 summary table) [-]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrFADelivZeta      !< Modal path: item-9 delivered damping ratio per retained fore-aft mode (state-matrix MAC-paired gate; should equal the requested TwrFADmp/100 to 1e-6) (Task 6 summary table) [-]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrSSDelivZeta      !< Modal path: item-9 delivered damping ratio per retained side-to-side mode (state-matrix MAC-paired gate; should equal the requested TwrSSDmp/100 to 1e-6) (Task 6 summary table) [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrTorGenMass      !< Modal path (A2): tip-normalized generalized torsion mass, diag(MTTor incl. tip Izz) [kg-m^2]
     REAL(ReKi)  :: TwrTorMaxCij = 0.0_ReKi      !< Modal path (A2): max torsion generalized-mass cross-correlation (identically 0 at M_Tor=1) [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TwrTorDelivZeta      !< Modal path (A2): delivered damping ratio per retained torsion mode (should equal the requested TwrTorDmp/100 to 1e-6) [-]
@@ -1750,31 +1746,29 @@ subroutine ED_CopyInputFile(SrcInputFileData, DstInputFileData, CtrlCode, ErrSta
    DstInputFileData%TwSSModes = SrcInputFileData%TwSSModes
    DstInputFileData%TwTorModes = SrcInputFileData%TwTorModes
    DstInputFileData%NTwInpSt = SrcInputFileData%NTwInpSt
-   DstInputFileData%TwrFADmp = SrcInputFileData%TwrFADmp
-   DstInputFileData%TwrSSDmp = SrcInputFileData%TwrSSDmp
-   if (allocated(SrcInputFileData%TwrFADmpM)) then
-      LB(1:1) = lbound(SrcInputFileData%TwrFADmpM)
-      UB(1:1) = ubound(SrcInputFileData%TwrFADmpM)
-      if (.not. allocated(DstInputFileData%TwrFADmpM)) then
-         allocate(DstInputFileData%TwrFADmpM(LB(1):UB(1)), stat=ErrStat2)
+   if (allocated(SrcInputFileData%TwrFADmp)) then
+      LB(1:1) = lbound(SrcInputFileData%TwrFADmp)
+      UB(1:1) = ubound(SrcInputFileData%TwrFADmp)
+      if (.not. allocated(DstInputFileData%TwrFADmp)) then
+         allocate(DstInputFileData%TwrFADmp(LB(1):UB(1)), stat=ErrStat2)
          if (ErrStat2 /= 0) then
-            call SetErrStat(ErrID_Fatal, 'Error allocating DstInputFileData%TwrFADmpM.', ErrStat, ErrMsg, RoutineName)
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstInputFileData%TwrFADmp.', ErrStat, ErrMsg, RoutineName)
             return
          end if
       end if
-      DstInputFileData%TwrFADmpM = SrcInputFileData%TwrFADmpM
+      DstInputFileData%TwrFADmp = SrcInputFileData%TwrFADmp
    end if
-   if (allocated(SrcInputFileData%TwrSSDmpM)) then
-      LB(1:1) = lbound(SrcInputFileData%TwrSSDmpM)
-      UB(1:1) = ubound(SrcInputFileData%TwrSSDmpM)
-      if (.not. allocated(DstInputFileData%TwrSSDmpM)) then
-         allocate(DstInputFileData%TwrSSDmpM(LB(1):UB(1)), stat=ErrStat2)
+   if (allocated(SrcInputFileData%TwrSSDmp)) then
+      LB(1:1) = lbound(SrcInputFileData%TwrSSDmp)
+      UB(1:1) = ubound(SrcInputFileData%TwrSSDmp)
+      if (.not. allocated(DstInputFileData%TwrSSDmp)) then
+         allocate(DstInputFileData%TwrSSDmp(LB(1):UB(1)), stat=ErrStat2)
          if (ErrStat2 /= 0) then
-            call SetErrStat(ErrID_Fatal, 'Error allocating DstInputFileData%TwrSSDmpM.', ErrStat, ErrMsg, RoutineName)
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstInputFileData%TwrSSDmp.', ErrStat, ErrMsg, RoutineName)
             return
          end if
       end if
-      DstInputFileData%TwrSSDmpM = SrcInputFileData%TwrSSDmpM
+      DstInputFileData%TwrSSDmp = SrcInputFileData%TwrSSDmp
    end if
    if (allocated(SrcInputFileData%TwrTorDmp)) then
       LB(1:1) = lbound(SrcInputFileData%TwrTorDmp)
@@ -1788,31 +1782,29 @@ subroutine ED_CopyInputFile(SrcInputFileData, DstInputFileData, CtrlCode, ErrSta
       end if
       DstInputFileData%TwrTorDmp = SrcInputFileData%TwrTorDmp
    end if
-   DstInputFileData%FAStTunr = SrcInputFileData%FAStTunr
-   DstInputFileData%SSStTunr = SrcInputFileData%SSStTunr
-   if (allocated(SrcInputFileData%FAStTunrM)) then
-      LB(1:1) = lbound(SrcInputFileData%FAStTunrM)
-      UB(1:1) = ubound(SrcInputFileData%FAStTunrM)
-      if (.not. allocated(DstInputFileData%FAStTunrM)) then
-         allocate(DstInputFileData%FAStTunrM(LB(1):UB(1)), stat=ErrStat2)
+   if (allocated(SrcInputFileData%FAStTunr)) then
+      LB(1:1) = lbound(SrcInputFileData%FAStTunr)
+      UB(1:1) = ubound(SrcInputFileData%FAStTunr)
+      if (.not. allocated(DstInputFileData%FAStTunr)) then
+         allocate(DstInputFileData%FAStTunr(LB(1):UB(1)), stat=ErrStat2)
          if (ErrStat2 /= 0) then
-            call SetErrStat(ErrID_Fatal, 'Error allocating DstInputFileData%FAStTunrM.', ErrStat, ErrMsg, RoutineName)
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstInputFileData%FAStTunr.', ErrStat, ErrMsg, RoutineName)
             return
          end if
       end if
-      DstInputFileData%FAStTunrM = SrcInputFileData%FAStTunrM
+      DstInputFileData%FAStTunr = SrcInputFileData%FAStTunr
    end if
-   if (allocated(SrcInputFileData%SSStTunrM)) then
-      LB(1:1) = lbound(SrcInputFileData%SSStTunrM)
-      UB(1:1) = ubound(SrcInputFileData%SSStTunrM)
-      if (.not. allocated(DstInputFileData%SSStTunrM)) then
-         allocate(DstInputFileData%SSStTunrM(LB(1):UB(1)), stat=ErrStat2)
+   if (allocated(SrcInputFileData%SSStTunr)) then
+      LB(1:1) = lbound(SrcInputFileData%SSStTunr)
+      UB(1:1) = ubound(SrcInputFileData%SSStTunr)
+      if (.not. allocated(DstInputFileData%SSStTunr)) then
+         allocate(DstInputFileData%SSStTunr(LB(1):UB(1)), stat=ErrStat2)
          if (ErrStat2 /= 0) then
-            call SetErrStat(ErrID_Fatal, 'Error allocating DstInputFileData%SSStTunrM.', ErrStat, ErrMsg, RoutineName)
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstInputFileData%SSStTunr.', ErrStat, ErrMsg, RoutineName)
             return
          end if
       end if
-      DstInputFileData%SSStTunrM = SrcInputFileData%SSStTunrM
+      DstInputFileData%SSStTunr = SrcInputFileData%SSStTunr
    end if
    DstInputFileData%AdjGJSt = SrcInputFileData%AdjGJSt
    if (allocated(SrcInputFileData%HtFract)) then
@@ -2067,20 +2059,20 @@ subroutine ED_DestroyInputFile(InputFileData, ErrStat, ErrMsg)
    if (allocated(InputFileData%OutList)) then
       deallocate(InputFileData%OutList)
    end if
-   if (allocated(InputFileData%TwrFADmpM)) then
-      deallocate(InputFileData%TwrFADmpM)
+   if (allocated(InputFileData%TwrFADmp)) then
+      deallocate(InputFileData%TwrFADmp)
    end if
-   if (allocated(InputFileData%TwrSSDmpM)) then
-      deallocate(InputFileData%TwrSSDmpM)
+   if (allocated(InputFileData%TwrSSDmp)) then
+      deallocate(InputFileData%TwrSSDmp)
    end if
    if (allocated(InputFileData%TwrTorDmp)) then
       deallocate(InputFileData%TwrTorDmp)
    end if
-   if (allocated(InputFileData%FAStTunrM)) then
-      deallocate(InputFileData%FAStTunrM)
+   if (allocated(InputFileData%FAStTunr)) then
+      deallocate(InputFileData%FAStTunr)
    end if
-   if (allocated(InputFileData%SSStTunrM)) then
-      deallocate(InputFileData%SSStTunrM)
+   if (allocated(InputFileData%SSStTunr)) then
+      deallocate(InputFileData%SSStTunr)
    end if
    if (allocated(InputFileData%HtFract)) then
       deallocate(InputFileData%HtFract)
@@ -2268,15 +2260,11 @@ subroutine ED_PackInputFile(RF, Indata)
    call RegPack(RF, InData%TwSSModes)
    call RegPack(RF, InData%TwTorModes)
    call RegPack(RF, InData%NTwInpSt)
-   call RegPack(RF, InData%TwrFADmp)
-   call RegPack(RF, InData%TwrSSDmp)
-   call RegPackAlloc(RF, InData%TwrFADmpM)
-   call RegPackAlloc(RF, InData%TwrSSDmpM)
+   call RegPackAlloc(RF, InData%TwrFADmp)
+   call RegPackAlloc(RF, InData%TwrSSDmp)
    call RegPackAlloc(RF, InData%TwrTorDmp)
-   call RegPack(RF, InData%FAStTunr)
-   call RegPack(RF, InData%SSStTunr)
-   call RegPackAlloc(RF, InData%FAStTunrM)
-   call RegPackAlloc(RF, InData%SSStTunrM)
+   call RegPackAlloc(RF, InData%FAStTunr)
+   call RegPackAlloc(RF, InData%SSStTunr)
    call RegPack(RF, InData%AdjGJSt)
    call RegPackAlloc(RF, InData%HtFract)
    call RegPackAlloc(RF, InData%TMassDen)
@@ -2496,15 +2484,11 @@ subroutine ED_UnPackInputFile(RF, OutData)
    call RegUnpack(RF, OutData%TwSSModes); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TwTorModes); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%NTwInpSt); if (RegCheckErr(RF, RoutineName)) return
-   call RegUnpack(RF, OutData%TwrFADmp); if (RegCheckErr(RF, RoutineName)) return
-   call RegUnpack(RF, OutData%TwrSSDmp); if (RegCheckErr(RF, RoutineName)) return
-   call RegUnpackAlloc(RF, OutData%TwrFADmpM); if (RegCheckErr(RF, RoutineName)) return
-   call RegUnpackAlloc(RF, OutData%TwrSSDmpM); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwrFADmp); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%TwrSSDmp); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TwrTorDmp); if (RegCheckErr(RF, RoutineName)) return
-   call RegUnpack(RF, OutData%FAStTunr); if (RegCheckErr(RF, RoutineName)) return
-   call RegUnpack(RF, OutData%SSStTunr); if (RegCheckErr(RF, RoutineName)) return
-   call RegUnpackAlloc(RF, OutData%FAStTunrM); if (RegCheckErr(RF, RoutineName)) return
-   call RegUnpackAlloc(RF, OutData%SSStTunrM); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%FAStTunr); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%SSStTunr); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%AdjGJSt); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%HtFract); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TMassDen); if (RegCheckErr(RF, RoutineName)) return

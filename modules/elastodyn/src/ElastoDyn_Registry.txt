@@ -105,7 +105,7 @@ typedef	^	ED_InputFile	ReKi	RotSpeed	-	-	-	"Initial rotor speed"	rad/s
 typedef	^	ED_InputFile	ReKi	NacYaw	-	-	-	"Initial nacelle-yaw angle"	radians
 typedef	^	ED_InputFile	ReKi	TTDspFA	-	-	-	"Initial fore-aft tower-top displacement"	meters
 typedef	^	ED_InputFile	ReKi	TTDspSS	-	-	-	"Initial side-to-side tower-top displacement"	meters
-typedef	^	ED_InputFile	ReKi	TTDspTor	-	0.0	-	"Initial tower-top twist (modal path, TwTorModes>0 only)"	radians
+typedef	^	ED_InputFile	ReKi	TTDspTor	-	0.0	-	"Initial tower-top twist (used only when TwTorModes>0)"	radians
 typedef	^	ED_InputFile	ReKi	PtfmSurge	-	-	-	"Initial horizontal surge translational displacement of platform"	meters
 typedef	^	ED_InputFile	ReKi	PtfmSway	-	-	-	"Initial horizontal sway translational displacement of platform"	meters
 typedef	^	ED_InputFile	ReKi	PtfmHeave	-	-	-	"Initial vertical heave translational displacement of platform"	meters
@@ -197,27 +197,23 @@ typedef	^	ED_InputFile	IntKi	NumOuts	-	-	-	"Number of parameters in the output l
 typedef	^	ED_InputFile	CHARACTER(ChanLen)	OutList	{:}	-	-	"List of user-requested output channels"	-
 
 # ..... Tower Input file data ...........................................................................................................
-typedef	^	ED_InputFile	IntKi	TwrShapeMod	-	-	-	"Tower-shape model switch {0: legacy 2-mode polynomial, 1: modal N-mode eigensolve}"	-
-typedef	^	ED_InputFile	IntKi	TwFAModes	-	-	-	"Number of tower fore-aft modes requested (modal path only)"	-
-typedef	^	ED_InputFile	IntKi	TwSSModes	-	-	-	"Number of tower side-to-side modes requested (modal path only)"	-
-typedef	^	ED_InputFile	IntKi	TwTorModes	-	-	-	"Number of tower torsion modes requested (modal path only; parsed now, consumed by A2)"	-
+typedef	^	ED_InputFile	IntKi	TwrShapeMod	-	-	-	"Tower-shape model switch {1: legacy 2-mode polynomial, 2: modal N-mode eigensolve}"	-
+typedef	^	ED_InputFile	IntKi	TwFAModes	-	-	-	"Number of tower fore-aft modes requested (must be 2 when TwrShapeMod=1)"	-
+typedef	^	ED_InputFile	IntKi	TwSSModes	-	-	-	"Number of tower side-to-side modes requested (must be 2 when TwrShapeMod=1)"	-
+typedef	^	ED_InputFile	IntKi	TwTorModes	-	-	-	"Number of tower torsion modes requested (must be 0 when TwrShapeMod=1)"	-
 typedef	^	ED_InputFile	IntKi	NTwInpSt	-	-	-	"Number of tower input stations"	-
-typedef	^	ED_InputFile	ReKi	TwrFADmp	2	-	-	"Tower fore-aft structural damping ratios"	%
-typedef	^	ED_InputFile	ReKi	TwrSSDmp	2	-	-	"Tower side-to-side structural damping ratios"	%
-typedef	^	ED_InputFile	ReKi	TwrFADmpM	{:}	-	-	"Tower fore-aft structural damping ratios, per mode (modal path only)"	%
-typedef	^	ED_InputFile	ReKi	TwrSSDmpM	{:}	-	-	"Tower side-to-side structural damping ratios, per mode (modal path only)"	%
-typedef	^	ED_InputFile	ReKi	TwrTorDmp	{:}	-	-	"Tower torsion structural damping ratios, per mode (modal path only; parsed now, consumed by A2)"	%
-typedef	^	ED_InputFile	ReKi	FAStTunr	2	-	-	"Tower fore-aft modal stiffness tuners"	-
-typedef	^	ED_InputFile	ReKi	SSStTunr	2	-	-	"Tower side-to-side modal stiffness tuners"	-
-typedef	^	ED_InputFile	ReKi	FAStTunrM	{:}	-	-	"Tower fore-aft modal stiffness tuners, per mode (modal path only)"	-
-typedef	^	ED_InputFile	ReKi	SSStTunrM	{:}	-	-	"Tower side-to-side modal stiffness tuners, per mode (modal path only)"	-
-typedef	^	ED_InputFile	ReKi	AdjGJSt	-	-	-	"Factor to adjust tower torsional stiffness (modal path, torsion columns only)"	-
+typedef	^	ED_InputFile	ReKi	TwrFADmp	{:}	-	-	"Tower fore-aft structural damping ratios, one per fore-aft mode"	%
+typedef	^	ED_InputFile	ReKi	TwrSSDmp	{:}	-	-	"Tower side-to-side structural damping ratios, one per side-to-side mode"	%
+typedef	^	ED_InputFile	ReKi	TwrTorDmp	{:}	-	-	"Tower torsion structural damping ratios, one per torsion mode (line always present; values unused when TwTorModes=0)"	%
+typedef	^	ED_InputFile	ReKi	FAStTunr	{:}	-	-	"Tower fore-aft modal stiffness tuners, one per fore-aft mode"	-
+typedef	^	ED_InputFile	ReKi	SSStTunr	{:}	-	-	"Tower side-to-side modal stiffness tuners, one per side-to-side mode"	-
+typedef	^	ED_InputFile	ReKi	AdjGJSt	-	-	-	"Factor to adjust tower torsional stiffness (line always present; applied only when the TwGJStif column is present)"	-
 typedef	^	ED_InputFile	ReKi	HtFract	{:}	-	-	"Fractional height of the flexible portion of tower for a given input station"	-
 typedef	^	ED_InputFile	ReKi	TMassDen	{:}	-	-	"Tower mass density for a given input station"	kg/m
 typedef	^	ED_InputFile	ReKi	TwFAStif	{:}	-	-	"Tower fore-aft stiffness for a given input station"	Nm^2
 typedef	^	ED_InputFile	ReKi	TwSSStif	{:}	-	-	"Tower side-to-side stiffness for a given input station"	Nm^2
-typedef	^	ED_InputFile	ReKi	TwGJStif	{:}	-	-	"Tower torsional stiffness for a given input station (modal path, torsion columns only)"	Nm^2
-typedef	^	ED_InputFile	ReKi	TwTorIner	{:}	-	-	"Tower torsional mass moment of inertia per unit length for a given input station (modal path, torsion columns only)"	kg-m
+typedef	^	ED_InputFile	ReKi	TwGJStif	{:}	-	-	"Tower torsional stiffness for a given input station (optional table column; required when TwTorModes>0)"	Nm^2
+typedef	^	ED_InputFile	ReKi	TwTorIner	{:}	-	-	"Tower torsional mass moment of inertia per unit length for a given input station (optional table column; required when TwTorModes>0)"	kg-m
 typedef	^	ED_InputFile	ReKi	TwFAM1Sh	{:}	-	-	"Tower fore-aft mode-1 shape coefficients"	-
 typedef	^	ED_InputFile	ReKi	TwFAM2Sh	{:}	-	-	"Tower fore-aft mode-2 shape coefficients"	-
 typedef	^	ED_InputFile	ReKi	TwSSM1Sh	{:}	-	-	"Tower side-to-side mode-1 shape coefficients"	-
@@ -562,7 +558,7 @@ typedef	^	ParameterType	IntKi	NDOF	-	-	-	"Number of total degrees of freedom (DO
 typedef	^	ParameterType	IntKi	NTwFAModes	-	-	-	"Number of tower fore-aft bending modes"	-
 typedef	^	ParameterType	IntKi	NTwSSModes	-	-	-	"Number of tower side-to-side bending modes"	-
 typedef	^	ParameterType	IntKi	NTwTorModes	-	-	-	"Number of tower torsion modes (modal path only; 0 on the legacy path)"	-
-typedef	^	ParameterType	IntKi	TwrShapeMod	-	-	-	"Tower-shape model switch, copied from InputFileData for runtime/summary use {0: legacy 2-mode polynomial, 1: modal N-mode eigensolve}"	-
+typedef	^	ParameterType	IntKi	TwrShapeMod	-	-	-	"Tower-shape model switch, copied from InputFileData for runtime/summary use {1: legacy 2-mode polynomial, 2: modal N-mode eigensolve}"	-
 typedef	^	ParameterType	ReKi	TwrFAFreqFE	{:}	-	-	"Modal path: FE-solve fore-aft tower natural frequencies (Task 6 summary table)"	Hz
 typedef	^	ParameterType	ReKi	TwrSSFreqFE	{:}	-	-	"Modal path: FE-solve side-to-side tower natural frequencies (Task 6 summary table)"	Hz
 typedef	^	ParameterType	ReKi	TwrFAFreqED	{:}	-	-	"Modal path: downstream ED-metric (full MTFA, KTFA+KTFAGrav) tower natural frequencies, item 8c (Task 6 summary table)"	Hz
@@ -579,8 +575,8 @@ typedef	^	ParameterType	ReKi	TwrFATipI	-	-	-	"Modal path: tip rotary inertia use
 typedef	^	ParameterType	ReKi	TwrSSTipM	-	-	-	"Modal path: tip mass used to enrich MTSS, TwrTipInertia (Task 6 summary table)"	kg
 typedef	^	ParameterType	ReKi	TwrSSTipS	-	-	-	"Modal path: tip static moment used to enrich MTSS, TwrTipInertia (Task 6 summary table)"	kg m
 typedef	^	ParameterType	ReKi	TwrSSTipI	-	-	-	"Modal path: tip rotary inertia used to enrich MTSS, TwrTipInertia (Task 6 summary table)"	kg m^2
-typedef	^	ParameterType	ReKi	TwrFADelivZeta	{:}	-	-	"Modal path: item-9 delivered damping ratio per retained fore-aft mode (state-matrix MAC-paired gate; should equal the requested TwrFADmpM/100 to 1e-6) (Task 6 summary table)"	-
-typedef	^	ParameterType	ReKi	TwrSSDelivZeta	{:}	-	-	"Modal path: item-9 delivered damping ratio per retained side-to-side mode (state-matrix MAC-paired gate; should equal the requested TwrSSDmpM/100 to 1e-6) (Task 6 summary table)"	-
+typedef	^	ParameterType	ReKi	TwrFADelivZeta	{:}	-	-	"Modal path: item-9 delivered damping ratio per retained fore-aft mode (state-matrix MAC-paired gate; should equal the requested TwrFADmp/100 to 1e-6) (Task 6 summary table)"	-
+typedef	^	ParameterType	ReKi	TwrSSDelivZeta	{:}	-	-	"Modal path: item-9 delivered damping ratio per retained side-to-side mode (state-matrix MAC-paired gate; should equal the requested TwrSSDmp/100 to 1e-6) (Task 6 summary table)"	-
 typedef	^	ParameterType	ReKi	TwrTorGenMass	{:}	-	-	"Modal path (A2): tip-normalized generalized torsion mass, diag(MTTor incl. tip Izz)"	kg-m^2
 typedef	^	ParameterType	ReKi	TwrTorMaxCij	-	-	-	"Modal path (A2): max torsion generalized-mass cross-correlation (identically 0 at M_Tor=1)"	-
 typedef	^	ParameterType	ReKi	TwrTorDelivZeta	{:}	-	-	"Modal path (A2): delivered damping ratio per retained torsion mode (should equal the requested TwrTorDmp/100 to 1e-6)"	-

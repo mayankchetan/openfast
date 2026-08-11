@@ -2311,7 +2311,7 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
 
    p%TwrShapeMod = InputFileData%TwrShapeMod
 
-   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN   ! A1': modal N-mode eigensolve tower input path
+   IF ( InputFileData%TwrShapeMod == TwrShape_Modal ) THEN   ! A1': modal N-mode eigensolve tower input path
       p%NTwFAModes = InputFileData%TwFAModes
       p%NTwSSModes = InputFileData%TwSSModes
       p%NTwTorModes = InputFileData%TwTorModes         ! A2: torsion reachable only through the modal path
@@ -2321,7 +2321,7 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
       p%NTwTorModes = 0
    END IF
 
-   IF ( InputFileData%TwrShapeMod /= 1_IntKi .AND. ( p%NTwFAModes /= 2 .OR. p%NTwSSModes /= 2 ) ) THEN
+   IF ( InputFileData%TwrShapeMod /= TwrShape_Modal .AND. ( p%NTwFAModes /= 2 .OR. p%NTwSSModes /= 2 ) ) THEN
       ErrStat = ErrID_Fatal
       ErrMsg  = 'Init_DOFparameters: ElastoDyn tower is fixed at 2 FA + 2 SS modes in this build;'// &
                 ' other mode counts require the internal-eigensolve input path (not yet available).'
@@ -2391,7 +2391,7 @@ SUBROUTINE Init_DOFparameters( InputFileData, p, ErrStat, ErrMsg )
       CALL ExitThisRoutine( ErrID_Fatal, ' Could not allocate memory for the local TwFADOF/TwSSDOF arrays.' )
       RETURN
    ENDIF
-   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+   IF ( InputFileData%TwrShapeMod == TwrShape_Modal ) THEN
       ! item 5: modal path -- requesting a mode IS enabling it (all N requested modes enabled).
       TwFADOF = .TRUE.
       TwSSDOF = .TRUE.
@@ -3411,7 +3411,7 @@ SUBROUTINE SetTowerParameters( p, InputFileData, ErrStat, ErrMsg )
       ! A2: torsion columns (modal path, TwTorModes > 0 only -- validation guarantees
       ! TwGJStif/TwTorIner are allocated then). AdjGJSt is ALREADY applied to TwGJStif
       ! at read time (ElastoDyn_IO); no further scaling here.
-   IF ( InputFileData%TwrShapeMod == 1_IntKi .AND. InputFileData%TwTorModes > 0_IntKi ) THEN
+   IF ( InputFileData%TwrShapeMod == TwrShape_Modal .AND. InputFileData%TwTorModes > 0_IntKi ) THEN
       CALL AllocAry  ( p%StiffTTor, p%TwrNodes, 'StiffTTor', ErrStat, ErrMsg )
       IF ( ErrStat /= ErrID_None ) RETURN
       CALL AllocAry  ( p%InerTTor,  p%TwrNodes, 'InerTTor',  ErrStat, ErrMsg )
@@ -3969,7 +3969,7 @@ SUBROUTINE Init_ContStates( x, p, InputFileData, OtherState, ErrStat, ErrMsg  )
    ! path requests a mode count other than 2. Mirror the same TwrShapeMod branch
    ! already used for this exact pattern in Init_DOFparameters and ED_InitVars
    ! (item 5: modal path enables all N requested modes; legacy path uses TwFADOF1/2).
-   IF ( p%TwrShapeMod == 1_IntKi ) THEN
+   IF ( p%TwrShapeMod == TwrShape_Modal ) THEN
       TwFADOF = .TRUE.
       TwSSDOF = .TRUE.
    ELSE
@@ -5456,7 +5456,7 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
       ! unit tower-top translation, so the tip-mass contribution to MTFA(i,j)
       ! is TwrTpMass for every (i,j) pair, not just the diagonal. Legacy path
       ! (bit-exact, unchanged): diagonal only -- cross terms are never used.
-   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+   IF ( InputFileData%TwrShapeMod == TwrShape_Modal ) THEN
       MTFA = p%TwrTpMass
       MTSS = p%TwrTpMass
       IF ( p%NTwTorModes > 0_IntKi ) THEN
@@ -5487,7 +5487,7 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
    p%AxRedTFA(:,:,0)     = 0.0_ReKi
    p%AxRedTSS(:,:,0)     = 0.0_ReKi
 
-   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+   IF ( InputFileData%TwrShapeMod == TwrShape_Modal ) THEN
          ! Modal path (item 3): internal FE eigensolve tower shapes -- fills
          ! p%TwrFASF/p%TwrSSSF for J=1..p%TTopNode (see TwrModalShapes header).
       CALL TwrModalShapes( p, InputFileData, ErrStat, ErrMsg )
@@ -5522,7 +5522,7 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
       ! only -- the modal path already tabulated the full p%TwrFASF/p%TwrSSSF
       ! array above (TwrModalShapes).
 
-      IF ( InputFileData%TwrShapeMod == 0_IntKi ) THEN
+      IF ( InputFileData%TwrShapeMod == TwrShape_Legacy ) THEN
          DO I = 1,p%NTwFAModes
             p%TwrFASF(I,J,2) = SHP( p%HNodesNorm(J), p%TwrFlexL, TwFAMSh(:,I), 2, ErrStat, ErrMsg )
             p%TwrFASF(I,J,1) = SHP( p%HNodesNorm(J), p%TwrFlexL, TwFAMSh(:,I), 1, ErrStat, ErrMsg )
@@ -5542,7 +5542,7 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
       !   terms of MTFA (i.e. MTFA(i,j) where i /= j) and MTSS since these
       !   terms will never be used.
 
-      IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+      IF ( InputFileData%TwrShapeMod == TwrShape_Modal ) THEN
          DO I = 1,p%NTwFAModes
             DO L = 1,p%NTwFAModes
                MTFA(I,L) = MTFA(I,L) + p%TElmntMass(J)*p%TwrFASF(I,J,0)*p%TwrFASF(L,J,0)
@@ -5602,7 +5602,7 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
 
       ElmntStff      = -TMssAbvNd(J)*abs(p%DHNodes(J))*p%Gravity              ! Gravitational stiffness of tower element J
 
-      IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+      IF ( InputFileData%TwrShapeMod == TwrShape_Modal ) THEN
          DO I = 1,p%NTwFAModes
             DO L = 1,p%NTwFAModes
                KTFAGrav(I,L) = KTFAGrav(I,L) + ElmntStff*p%TwrFASF(I,J,1)*p%TwrFASF(L,J,1)
@@ -5678,7 +5678,7 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
    ! vs FreqFE 127-139% high on mode 3, max c_ij ~0.62-0.64). Modal path only
    ! -- legacy path (which never allocates/uses these cross terms) is
    ! untouched.
-   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+   IF ( InputFileData%TwrShapeMod == TwrShape_Modal ) THEN
       CALL TwrTipInertia( p, InputFileData, 'FA', TipMFA, TipSFA, TipIFA, ErrStat, ErrMsg )
       IF ( ErrStat >= AbortErrLev ) RETURN
       CALL TwrTipInertia( p, InputFileData, 'SS', TipMSS, TipSSS, TipISS, ErrStat, ErrMsg )
@@ -5710,18 +5710,18 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
 
 
    ! Apply the modal stiffness tuners of the tower to KTFA() and KTSS():
-   ! item 4: modal path reads the N-length FAStTunrM/SSStTunrM fields; legacy
+   ! item 4: modal path reads the N-length FAStTunr/SSStTunr fields; legacy
    ! path keeps the fixed-size FAStTunr/SSStTunr fields (bit-exact).
 
-   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+   IF ( InputFileData%TwrShapeMod == TwrShape_Modal ) THEN
       DO I = 1,p%NTwFAModes     ! Loop through all tower DOFs in one direction
          DO L = 1,p%NTwFAModes  ! Loop through all tower DOFs in one direction
-            p%KTFA(I,L) = SQRT( InputFileData%FAStTunrM(I)*InputFileData%FAStTunrM(L) )*p%KTFA(I,L)
+            p%KTFA(I,L) = SQRT( InputFileData%FAStTunr(I)*InputFileData%FAStTunr(L) )*p%KTFA(I,L)
          ENDDO       ! L - All tower DOFs in one direction
       ENDDO          ! I - through all tower DOFs in one direction
       DO I = 1,p%NTwSSModes     ! Loop through all tower DOFs in one direction
          DO L = 1,p%NTwSSModes  ! Loop through all tower DOFs in one direction
-            p%KTSS(I,L) = SQRT( InputFileData%SSStTunrM(I)*InputFileData%SSStTunrM(L) )*p%KTSS(I,L)
+            p%KTSS(I,L) = SQRT( InputFileData%SSStTunr(I)*InputFileData%SSStTunr(L) )*p%KTSS(I,L)
          ENDDO       ! L - All tower DOFs in one direction
       ENDDO          ! I - through all tower DOFs in one direction
    ELSE
@@ -5762,7 +5762,7 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
       ! item 9: modal path uses the coupled-eigensystem construction (also
       ! runs items 8b/8c); legacy path keeps the diagonal formula (bit-exact).
 
-   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+   IF ( InputFileData%TwrShapeMod == TwrShape_Modal ) THEN
       CALL AllocAry( p%TwrFAFreqED, p%NTwFAModes, 'p%TwrFAFreqED', ErrStat, ErrMsg ); IF ( ErrStat >= AbortErrLev ) RETURN
       CALL AllocAry( p%TwrSSFreqED, p%NTwSSModes, 'p%TwrSSFreqED', ErrStat, ErrMsg ); IF ( ErrStat >= AbortErrLev ) RETURN
       CALL AllocAry( p%TwrFAGenMass, p%NTwFAModes, 'p%TwrFAGenMass', ErrStat, ErrMsg ); IF ( ErrStat >= AbortErrLev ) RETURN
@@ -5778,10 +5778,10 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
          p%TwrSSGenMass(I) = MTSS(I,I)
       END DO
 
-      CALL TwrModalDampingAndChecks( 'FA', p%NTwFAModes, MTFA, p%KTFA + KTFAGrav, InputFileData%TwrFADmpM, p%TwrFAFreqFE, &
+      CALL TwrModalDampingAndChecks( 'FA', p%NTwFAModes, MTFA, p%KTFA + KTFAGrav, InputFileData%TwrFADmp, p%TwrFAFreqFE, &
                                       p%CTFA, p%TwrFAFreqED, p%TwrFAMaxCij, p%TwrFADelivZeta, ErrStat, ErrMsg )
       IF ( ErrStat >= AbortErrLev ) RETURN
-      CALL TwrModalDampingAndChecks( 'SS', p%NTwSSModes, MTSS, p%KTSS + KTSSGrav, InputFileData%TwrSSDmpM, p%TwrSSFreqFE, &
+      CALL TwrModalDampingAndChecks( 'SS', p%NTwSSModes, MTSS, p%KTSS + KTSSGrav, InputFileData%TwrSSDmp, p%TwrSSFreqFE, &
                                       p%CTSS, p%TwrSSFreqED, p%TwrSSMaxCij, p%TwrSSDelivZeta, ErrStat, ErrMsg )
       IF ( ErrStat >= AbortErrLev ) RETURN
 
@@ -5813,7 +5813,7 @@ SUBROUTINE Coeff(p,InputFileData, ErrStat, ErrMsg)
       ! Calculate the tower shape functions (all derivatives) at the tower-top: legacy
       ! path only -- the modal path already tabulated the top row (TwrModalShapes).
 
-   IF ( InputFileData%TwrShapeMod == 0_IntKi ) THEN
+   IF ( InputFileData%TwrShapeMod == TwrShape_Legacy ) THEN
       DO I = 1,p%NTwFAModes
          p%TwrFASF(I,p%TTopNode,2) = SHP( 1.0_ReKi, p%TwrFlexL, TwFAMSh(:,I), 2, ErrStat, ErrMsg )
          p%TwrFASF(I,p%TTopNode,1) = SHP( 1.0_ReKi, p%TwrFlexL, TwFAMSh(:,I), 1, ErrStat, ErrMsg )
@@ -7233,7 +7233,7 @@ SUBROUTINE TwrModalDampingAndChecks( Dir, N, MFull, KEff, DmpPct, FreqFE, C, Fre
    INTEGER(IntKi), INTENT(IN)    :: N             !< Number of retained modes for this direction
    REAL(ReKi),     INTENT(IN)    :: MFull(:,:)    !< Full ED-metric generalized mass matrix (N,N), item 8b
    REAL(ReKi),     INTENT(IN)    :: KEff(:,:)     !< KTFA+KTFAGrav or KTSS+KTSSGrav (N,N)
-   REAL(ReKi),     INTENT(IN)    :: DmpPct(:)     !< TwrFADmpM or TwrSSDmpM, size N, percent-of-critical
+   REAL(ReKi),     INTENT(IN)    :: DmpPct(:)     !< TwrFADmp or TwrSSDmp, size N, percent-of-critical
    REAL(ReKi),     INTENT(IN)    :: FreqFE(:)     !< FE-solve frequencies (item 8a/TwrModalShapes), Hz, size N
    REAL(ReKi),     INTENT(OUT)   :: C(:,:)        !< Coupled damping matrix (N,N) -> p%CTFA or p%CTSS
    REAL(ReKi),     INTENT(OUT)   :: FreqED(:)     !< item 8c ED-metric coupled frequencies, Hz, size N
@@ -11712,7 +11712,7 @@ END IF
       ! Legacy (TwrShapeMod=legacy) decks never enter this block, so their
       ! summary-file content is byte-identical to before this section existed.
 
-   IF ( p%TwrShapeMod == 1_IntKi ) THEN
+   IF ( p%TwrShapeMod == TwrShape_Modal ) THEN
 
       WRITE (UnSu,'(//,A,/)')  'Modal-path tower eigensolve summary (TwrShapeMod=modal):'
 
@@ -12777,7 +12777,7 @@ subroutine ED_InitVars(u, p, x, y, m, Vars, InputFileData, Linearize, ErrStat, E
    ! schedule (0.020, 0.002) exactly at modes 1,2 (TwrFAPerturbFact/
    ! TwrSSPerturbFact below), and generalizes to any N.
    ! item 5: modal path enables all N requested modes; legacy path uses TwFADOF1/2.
-   IF ( InputFileData%TwrShapeMod == 1_IntKi ) THEN
+   IF ( InputFileData%TwrShapeMod == TwrShape_Modal ) THEN
       TwFADOF = .TRUE.
       TwSSDOF = .TRUE.
    ELSE
