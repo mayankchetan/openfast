@@ -439,6 +439,31 @@ including file) or an inline mapping; multi-rotor and farm turbine sequences use
 `executeYamlEquivalenceCase.py` keeps its modes; conversion is one record-mode run per
 text deck. Committed r-test examples are regenerated, hand-tidied, and still run in CI.
 
+### 4.14 Developer documentation is part of the PR (user requirement, 2026-09-15)
+
+The mechanism is easy to implement and hard to infer from the diff, so the PR ships a
+developer page `docs/source/dev/yaml_input_internals.rst` that a maintainer can read
+before the code. It is a first-class deliverable, written in P1 alongside the seam and
+kept current in P2/P3, and reviewed by the same seats as the code. Required content:
+
+1. The one-paragraph idea (§4.1) and the dependency DAG (§4.3).
+2. The reader funnel before/after (text vs YAML open, unchanged parse routine, close).
+3. The data model: arena, attachment, slot, node, provenance, handle (Appendix A).
+4. `ParseVar` with the seam, and `GetRecord` with the slot rules, as annotated
+   pseudocode (the walkthrough given in the design session, sections 4 and 5).
+5. A table site before/after (`CheckTableRows`, `StageTableRow`, `GetTableRow`).
+6. Record construction per kind, the typed character path, and `!raw`.
+7. Scopes for loop-structured reads, with the matching deck fragment.
+8. `Yaml_Close` and the opener lifecycle rule.
+9. Record mode: what is logged, aggregation, canonicalization, self-check.
+10. A worked trace of a four-line deck through the seam (call → slot action → record
+    → cursor), in both formats.
+11. "When you add an input parameter": nothing to do beyond the `ParseVar` line; when
+    you add a table: the two helper calls; when you add a loop: push/pop scope.
+12. Appendix A glossary, verbatim from this spec.
+
+The user-facing `yaml_input.rst` stays separate and does not repeat internals.
+
 ## 5. Delta estimate (unmeasured until the §7 spikes report)
 
 | Bucket | v1 | v2 rev-3 estimate |
@@ -451,8 +476,13 @@ text deck. Committed r-test examples are regenerated, hand-tidied, and still run
 | Test-side converter | 5,064 | 0 |
 | Harness + CTest | 2,383 | ≈ 900 |
 | Unit tests | 1,325 | ≈ 2,300 |
-| Docs | 3,111 | ≈ 1,200 |
+| Docs (user `yaml_input.rst` ≈ 700 + developer internals page §4.14 ≈ 500) | 3,111 | ≈ 1,200 |
 | **YAML feature, new lines** | **≈ 32,000** | **≈ 9,400** |
+
+Of the ≈ 9,400, production Fortran is ≈ 5,200 (parser ≈ 2,500, arena/slots/scopes/
+index/recorder ≈ 1,100, seam and helpers ≈ 900, reader edits ≈ 330, glue ≈ 350); the
+rest is tests, harness and docs. Per-variable code is zero; the only repetition is the
+identical 5-line YAML branch in the ≈ 20 existing kind-specialized `Parse*` routines.
 | Reader modernization, YAML-free stacked commits | 0 | ≈ 1,100 legacy call sites rewritten across 32 files |
 
 ## 6. Testing
@@ -498,9 +528,9 @@ text deck. Committed r-test examples are regenerated, hand-tidied, and still run
 | Phase | Content | Gate |
 |---|---|---|
 | P0 | S2 landed; ElastoDyn primary/blade/tower modernized; blank labels; `ParseAryRecords`, `ParseOutputList`, `RawRecord`, `GetTableRow`/`TableHeader` text twins; `GetRecord` seam refactor (text-only, preserving buffer length, bounds checks and provenance). No YAML. | Text suite bit-identical; golden tests. Own upstream PR. |
-| P1 | Parser port + arena + index + slots + scopes + recorder; YAML branches; helpers; funnels and class-B calls in AeroDyn, ServoDyn, StrucCtrl, InflowWind, HydroDyn, SeaState, SED, AeroDisk, ElastoDyn, FAST glue. Harness on record mode. | Land + offshore 5MW cases bit-identical in all modes; unit suite green; delta measured. |
+| P1 | Parser port + arena + index + slots + scopes + recorder; YAML branches; helpers; funnels and class-B calls in AeroDyn, ServoDyn, StrucCtrl, InflowWind, HydroDyn, SeaState, SED, AeroDisk, ElastoDyn, FAST glue. Harness on record mode. **Developer internals page (§4.14) written with the seam, not after.** | Land + offshore 5MW cases bit-identical in all modes; unit suite green; delta measured; internals page reviewed against the code. |
 | P2 | Modernize + enable SubDyn, BeamDyn, FAST.Farm, TurbSim, ExtPtfm, IceDyn, FEAMooring, AeroAcoustics, drivers. | Equivalence ≥ v1's 84 minus MoorDyn. |
-| P3 | Regenerated examples, docs, whole-branch review, PR text. | Codex + Sonnet seats clean; `quality-bar-code`. |
+| P3 | Regenerated examples, user docs, internals page brought up to date with P2 modules, whole-branch review, PR text (which links the internals page in its first paragraph). | Codex + Sonnet seats clean; `quality-bar-code`; `quality-bar-deliverables` on both doc pages. |
 
 Stop rule: if S1 needs more than ≈80 edited reader lines across the two modules or any
 reader signature change, or S3 cannot pass without per-module knowledge, the design is
@@ -589,3 +619,25 @@ Round 4 (verdict: sound with changes; all round-3 items closed except the three 
 
 This design changes if S1 or S3 fails its criterion, or if the measured P1 delta exceeds
 twice the §5 estimate.
+
+## Appendix A. Glossary (ships verbatim in the developer internals page, §4.14)
+
+| Term | Meaning in this design |
+|---|---|
+| Node | One item of the parsed YAML tree: a key with a scalar value, a mapping (group of keys), or a sequence (list). Stored in an array with parent/child links. |
+| Provenance | The file and line a node came from, stored on the node so errors can name `file:line`. The text path keeps the same information in `FileInfoType%FileList`/`FileLine`. |
+| Walk mappings | The index-building pass at open: visit every mapping node from the lookup root down, record each key; do not descend into sequences of mappings, which are scope targets. |
+| Arena | Module-level store inside `NWTC_YamlInput` that owns all parsed documents and attachments for the process lifetime. Readers borrow by handle, never own the tree. |
+| Handle | The integer in `FileInfoType%YamlHandle` that identifies one attachment in the arena. 0 means plain text. An integer rather than a pointer so registry copy/pack routines stay valid. |
+| Salted generation | Protection against using a handle after its arena entry is gone: the handle encodes a slot number plus a generation counter that changes on every reuse and is mixed with a per-process random salt. A stale or foreign-process handle is refused with a clear error. |
+| Attachment | One reader's view of one document: root node, key index, slot table, scope stack, consumption counters, high-water mark. Several attachments may share one document. |
+| Slot | One entry of the attachment's per-cursor table. The reader's integer cursor is the key; the slot remembers which record was synthesized there and under which label. States: empty, materialized, staged. |
+| Staged | Slot state meaning a table helper has placed a row here for the next parse call to consume without a key lookup. |
+| Seam | The single point in each existing parse routine where the record is fetched (`GetRecord`), replacing the inline `FileInfo%Lines(LineNum)` access. Text mode reads the arrays; YAML mode reads the arena. Everything after the seam is unchanged code. |
+| Record | One line of text in the shape the text reader expects (`0.0125  DT`), built from a node so unchanged text code can parse it. |
+| Materialize | Build a record from a node and store it in the slot at the current cursor. |
+| Scope | A temporary change of lookup root to one element of a sequence, so a loop over turbines reads `NumBlades` from `turbines[i]`. |
+| Key index | The case-insensitive map from normalized key to node built at open; duplicate keys are fatal at open. |
+| Record mode | Running a text deck with logging on so the reader itself emits the equivalent YAML deck; replaces the per-module converter. |
+| Budget | The number of blank records pre-allocated in `FileInfoType%Lines` in YAML mode so the reader's direct banner echoes and increments stay in bounds; measured, with a fatal on overrun. |
+| High-water mark | The largest cursor value an attachment saw; asserted below half the budget on every equivalence run. |
