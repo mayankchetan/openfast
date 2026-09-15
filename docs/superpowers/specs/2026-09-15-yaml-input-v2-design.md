@@ -376,7 +376,7 @@ the raw record into plain items (space or comma separated; no `*`, `/`, quotes, 
 fields); re-read both the raw record and the canonical record with the same list-directed
 `READ` into the same kind and compare **bitwise**; equal → emit a flow sequence, else
 keep `!raw`. Repeat counts, nulls, slash termination and quoted character arrays
-therefore always round-trip. Multi-record `ReadAry` sites are converted in P0 (§4.10)
+therefore always round-trip. Multi-record `ReadAry` sites are converted in M1 (§4.10)
 before any recording (M1 in rev 6).
 
 Recorder self-check: after emission the recorder re-opens the emitted deck through
@@ -497,12 +497,12 @@ The user-facing `yaml_input.rst` stays separate and does not repeat internals.
 
 ## 5. Delta estimate (unmeasured until the §7 spikes report)
 
-| Bucket | v1 | v2 rev-3 estimate |
+| Bucket | v1 | v2 estimate (rev 6) |
 |---|---|---|
 | Per-module YAML readers | 16,272 | 0 |
 | Parser (+ `!raw`) + arena/attachment/slots/scopes/index/recorder/high-water | 2,523 | ≈ 3,600 |
 | `NWTC_IO`: `GetRecord` seam refactor of `Parse*`, typed `ParseChVar` branch, helpers (`TableHeader`, `StageTableRow`, `GetTableRow`, `RawRecord`, `HasKey`), `ParseOutputList`, `ParseAryRecords` | 0 | ≈ 900 (≈300 of it is moving existing array accesses behind the seam) |
-| Reader edits, phase-1 modules: funnels + lifecycle (10 × ≈12, incl. success-path close in AeroDisk/SED/ServoDyn), class-B helper calls (≈47, of which ≈25 replace a direct `%Lines` read with a returned `RowLine`), AeroDyn tail YAML branch (≈15), scopes (≈6 pairs), blank labels (8), driver label rewrites (≈10) | (in readers) | ≈ 330 changed lines; **no signature changes** |
+| Reader edits, all modules (after M1 every reader is modern): funnels + lifecycle (10 × ≈12, incl. success-path close in AeroDisk/SED/ServoDyn), class-B helper calls (≈47, of which ≈25 replace a direct `%Lines` read with a returned `RowLine`), AeroDyn tail YAML branch (≈15), scopes (≈6 pairs), blank labels (8), driver label rewrites (≈10) | (in readers) | ≈ 330 changed lines; **no signature changes** |
 | Glue | 1,488 | ≈ 350 |
 | Test-side converter | 5,064 | 0 |
 | Harness + CTest | 2,383 | ≈ 900 |
@@ -514,7 +514,10 @@ Of the ≈ 9,400, production Fortran is ≈ 5,200 (parser ≈ 2,500, arena/slots
 index/recorder ≈ 1,100, seam and helpers ≈ 900, reader edits ≈ 330, glue ≈ 350); the
 rest is tests, harness and docs. Per-variable code is zero; the only repetition is the
 identical 5-line YAML branch in the ≈ 20 existing kind-specialized `Parse*` routines.
-| Reader modernization (M1), YAML-free, lands FIRST as its own PR stack | 0 | ≈ 1,100 legacy call sites rewritten across 32 files (changed lines, not new) |
+
+Separate subtotal, not part of the YAML feature: reader modernization (M1), YAML-free,
+lands first as its own PR stack — ≈ 1,100 legacy call sites rewritten across 32 files
+(changed lines, not new) plus ≈ 150 new lines of text twins.
 
 ## 6. Testing
 
@@ -522,7 +525,7 @@ identical 5-line YAML branch in the ≈ 20 existing kind-specialized `Parse*` ro
   dead code in text mode; the `GetRecord` seam refactor is covered by the whole suite).
 - Unit suite: parser (41 ported, plus `!raw` for repeat counts, nulls, slash, quoted
   character arrays, and `!raw` rejected under a scalar request); arena handle
-  validation incl. salted generation, slot reuse, and close-retires-generation; index
+  validation incl. generation counter, entry reuse, and close-retires-generation; index
   build with duplicate-key fatal; scope push/pop, two attachments on one document,
   error injected after **every** push site in the AeroDyn driver; unused-key warnings
   incl. container semantics; slot state machine: replay same label, different label at
@@ -542,7 +545,7 @@ identical 5-line YAML branch in the ≈ 20 existing kind-specialized `Parse*` ro
   non-default; recorder canonicalization and the re-open self-check.
 - Registry boundary: copy, destroy, pack, unpack of a handle-bearing `FileInfoType`:
   same-process unpack while live shares the attachment; unpack after `Yaml_Close`
-  reports "stale handle"; a simulated new-process salt reports "stale handle".
+  reports "stale handle"; handles are documented process-local (no cross-process test).
 - Opener lifecycle: for each of the ten phase-1 funnels, success, parse failure and
   later-initialization failure each leave zero live attachments (arena count asserted).
 - Equivalence: every r-test case in scope, all modes, via record mode; target ≥ v1's 84
@@ -550,17 +553,26 @@ identical 5-line YAML branch in the ≈ 20 existing kind-specialized `Parse*` ro
 
 ## 7. Phases (rev 6 order) and gates
 
+Order rationale: the two spikes run **first**, on throwaway branches, so that the large
+modernization investment is only made once the YAML mechanism is proven. Y1 needs no
+modernization because HydroDyn and AeroDyn are already `FileInfoType` readers.
+Modernization (M1) is also independently valuable to upstream (one reader style,
+file:line error provenance, no unit juggling) and is worth landing even if YAML were to
+stop after Y1; the spec says so in the M1 PR text.
+
 | Phase | Content | Gate / deliverable |
 |---|---|---|
-| **M0 spike** (1–2 days) | Convert `FAST_ReadPrimaryFile` to `FileInfoType` on a throwaway branch: measures the cost and the semantic edge cases (`REWIND`, two-pass echo, `ReadStr` title, conditional consumption, multi-record `ReadAry`) that set the pattern for every other reader. | Full text suite bit-identical; diff size and the list of needed text twins (`ParseAryRecords`, `RawRecord`, `ParseOutputList`) reported. |
-| **M1 modernization stack** | All legacy readers (§4.10 scope), one commit per reader, FAST glue + ElastoDyn first; blank-label loops labelled; text twins added; release-note entry for label validation. **No YAML, no seam.** | Text suite bit-identical at every commit; golden tests (§4.10). PR(s) to upstream. **Wait for merge before Y1.** |
-| **Y0 seam refactor** | `NWTC_InputSource` with `GetRecord` in text mode only; `Parse*` routed through it; table/raw accessors in text mode. Tiny, YAML-free. May be the last commit of M1 or its own PR. | Text suite bit-identical (this covers the seam refactor for every reader, since after M1 all of them use it). |
-| **Y1 vertical slice spike** (throwaway, before Y2) | Parser port + attachment table + dense slots + `!raw`; HydroDyn (direct rows, retry layouts) and AeroDyn (tail walk, rewind) under the seam via external YAML module files. | `5MW_OC4Semi_WSt_WavesWN` and `5MW_Land_DLL_WTurb` module decks bit-identical text vs YAML; ≤ ≈80 edited reader lines across the two modules; zero signature changes; high-water marks reported. **Stop rule:** fail → the design is wrong, stop here. |
-| **Y2 YAML, uniform** | Y1 landed properly; funnels + class-B helper calls in every module and driver; FAST glue `.fst` YAML incl. `input_files:` paths, inline modules, scopes; FAST.Farm; record mode (first increment: `!raw` arrays); harness on record mode; unit suite; **developer internals page (§4.14) written with the code**. Delivered as one PR, or core + rest, upstream's choice after M1. | Every r-test case in scope bit-identical in all harness modes (target ≥ v1's 84 minus MoorDyn); unit suite green; measured delta vs §5; internals page reviewed against the code. |
+| **M0 spike** (1–2 days, throwaway) | Convert `FAST_ReadPrimaryFile` to `FileInfoType`: measures the cost and the semantic edge cases (`REWIND`, two-pass echo, `ReadStr` title, conditional consumption, multi-record `ReadAry`) that set the pattern for every other reader. | Full text suite bit-identical; diff size and the list of needed text twins (`ParseAryRecords`, `RawRecord`, `ParseOutputList`) reported. |
+| **Y1 spike** (throwaway, before M1) | Parser port + attachment table + dense slots + `!raw` + a minimal `GetRecord`; HydroDyn (direct rows, retry layouts) and AeroDyn (tail walk, rewind) under the seam via external YAML module files; text `.fst`. | `5MW_OC4Semi_WSt_WavesWN` and `5MW_Land_DLL_WTurb` module decks bit-identical text vs YAML; ≤ ≈80 edited reader lines across the two modules; zero signature changes; high-water marks reported. **Stop rule:** fail → the design is wrong; stop before M1. |
+| **M1 modernization stack** | All legacy readers (§4.10 scope), one commit per reader, FAST glue + ElastoDyn first; blank-label loops labelled; text twins added; release-note entry for label validation. **No YAML, no seam.** | Text suite bit-identical at every commit; golden tests (§4.10). PR(s) to upstream, acceptance checkpoint after the first group (FAST glue + ElastoDyn) before the rest is opened. **Merged before Y0 is opened.** |
+| **Y0 seam refactor** | `NWTC_InputSource` with `GetRecord` in text mode only; `Parse*` routed through it; table/raw accessors in text mode. Tiny, YAML-free, its own PR after M1. | Text suite bit-identical (after M1 this exercises the seam for every reader). |
+| **Y2 YAML, uniform** | Y1 findings reimplemented on the merged M1+Y0 base: parser, attachment table, slots, scopes, `!raw`; YAML branches in `Parse*`; helpers; funnels + class-B calls in every module and driver; FAST glue `.fst` YAML incl. `input_files:` paths, inline modules, scopes; FAST.Farm; record mode (first increment: `!raw` arrays); harness on record mode; unit suite; **developer internals page (§4.14) written with the code**. One PR, or core + rest, upstream's choice. | Every r-test case in scope bit-identical in all harness modes (target ≥ v1's 84 minus MoorDyn); unit suite green; measured delta vs §5; internals page reviewed against the code. |
 | **Y3 polish** | Recorder canonicalization (pretty sequences); regenerated committed r-test examples; user docs; PR text linking the internals page. | Codex + Sonnet seats clean; `quality-bar-code`; `quality-bar-deliverables` on both doc pages. |
 
 Spikes M0 and Y1 replace rev 5's S1–S3: S2 became M0, S1 became Y1, and the recorder
-round trip (old S3) is a Y2 task because the first-increment recorder is small.
+round trip (old S3) is a Y2 task because the first-increment recorder is small. Y0 and
+Y1 are not redundant: Y0 proves text-mode seam equivalence on every reader; Y1 proves
+attachment, slot replay, `!raw`, retry and direct-row behaviour in YAML mode.
 
 First user-visible feature: after Y2, a complete OpenFAST model, `.fst` included, can be
 YAML. There is no interim "modules only" release.
@@ -569,7 +581,7 @@ YAML. There is no interim "modules only" release.
 
 | Risk | Mitigation |
 |---|---|
-| A class-B pattern not covered by the helpers. | S1 on the two worst readers; classification lists every site; a new pattern gets a helper or a fatal "not supported in YAML". |
+| A class-B pattern not covered by the helpers. | Y1 on the two worst readers; classification lists every site; a new pattern gets a helper or a fatal "not supported in YAML". |
 | Budget exhaustion by an unusual reader path (the budget is measured, not proven). | Fatal with label and numbers named, never out-of-bounds; per-run high-water assertion at < 50 % on every r-test case; `OPENFAST_YAML_LINE_BUDGET` override; `NumLines` is never used for end-of-data in YAML mode. |
 | An opener path missed by the lifecycle inventory leaks an attachment. | Memory until process end and lost unused-key warnings only; arena live-count asserted in the lifecycle tests. |
 | Duplicate-key-at-open rejects a deck a user considers valid. | Error names both locations; repeated reads are expressed as one key with a sequence value. |
@@ -658,8 +670,8 @@ Architectural second opinion (Codex, `…-codex-architecture-opinion.md`) and re
 | Record mode: `!raw` arrays first, canonicalize later | §4.9, Y2/Y3 |
 | Smaller first increments | §7: M0 spike, M1 stack, Y0 seam, Y1 slice; Mayank chose to modernize ALL readers before YAML so the `.fst` ships with the modules |
 
-This design changes if Y1 fails its criterion, or if the measured Y2 delta exceeds twice
-the §5 estimate.
+This design changes if Y1 fails its criterion (before any modernization is spent), or if
+the measured Y2 delta exceeds twice the §5 estimate.
 
 ## Appendix A. Glossary (ships verbatim in the developer internals page, §4.14)
 
