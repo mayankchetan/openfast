@@ -306,6 +306,11 @@ typedef  ^  ParameterType  IntKi           BuckModel     -  -  -  "Buckling chec
 typedef  ^  ParameterType  ReKi            BuckWarnU     -  -  -  "Warn once per member when U = P/Pcr reaches this (-)"
 typedef  ^  ParameterType  ReKi            BuckStopU     -  -  -  "Abort the run when U reaches this {0: never} (-)"
 typedef  ^  ParameterType  ReKi            BuckK         -  -  -  "Effective-length factor K for all members (-)"
+typedef  ^  ParameterType  IntKi           NBuckMem      -  -  -  "Number of members in the per-member buckling table (0 if BuckModel=0)"
+typedef  ^  ParameterType  IntKi           BuckElem1   {:}  -  -  "First element index (in p%Elems/p%ElemProps) of each member in the buckling table"
+typedef  ^  ParameterType  IntKi           BuckElemN   {:}  -  -  "Last element index (in p%Elems/p%ElemProps) of each member in the buckling table"
+typedef  ^  ParameterType  IntKi           BuckMemID   {:}  -  -  "User MemberID of each member in the buckling table"
+typedef  ^  ParameterType  R8Ki            BuckPcr     {:}  -  -  "Buckling capacity (critical axial load) of each member (N); 0 means excluded (non-beam member)"
 
 # ============================== Inputs ============================================================================================================================================
 typedef  ^  InputType   MeshType    TPMesh        {:}      -   - "Transition piece inputs on a point mesh"

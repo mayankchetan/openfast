@@ -354,6 +354,11 @@ IMPLICIT NONE
     REAL(ReKi)  :: BuckWarnU = 0.0_ReKi      !< Warn once per member when U = P/Pcr reaches this (-) [-]
     REAL(ReKi)  :: BuckStopU = 0.0_ReKi      !< Abort the run when U reaches this {0: never} (-) [-]
     REAL(ReKi)  :: BuckK = 0.0_ReKi      !< Effective-length factor K for all members (-) [-]
+    INTEGER(IntKi)  :: NBuckMem = 0_IntKi      !< Number of members in the per-member buckling table (0 if BuckModel=0) [-]
+    INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: BuckElem1      !< First element index (in p%Elems/p%ElemProps) of each member in the buckling table [-]
+    INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: BuckElemN      !< Last element index (in p%Elems/p%ElemProps) of each member in the buckling table [-]
+    INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: BuckMemID      !< User MemberID of each member in the buckling table [-]
+    REAL(R8Ki) , DIMENSION(:), ALLOCATABLE  :: BuckPcr      !< Buckling capacity (critical axial load) of each member (N); 0 means excluded (non-beam member) [-]
   END TYPE SD_ParameterType
 ! =======================
 ! =========  SD_InputType  =======
@@ -3189,6 +3194,55 @@ subroutine SD_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
    DstParamData%BuckWarnU = SrcParamData%BuckWarnU
    DstParamData%BuckStopU = SrcParamData%BuckStopU
    DstParamData%BuckK = SrcParamData%BuckK
+   DstParamData%NBuckMem = SrcParamData%NBuckMem
+   if (allocated(SrcParamData%BuckElem1)) then
+      LB(1:1) = lbound(SrcParamData%BuckElem1)
+      UB(1:1) = ubound(SrcParamData%BuckElem1)
+      if (.not. allocated(DstParamData%BuckElem1)) then
+         allocate(DstParamData%BuckElem1(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%BuckElem1.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%BuckElem1 = SrcParamData%BuckElem1
+   end if
+   if (allocated(SrcParamData%BuckElemN)) then
+      LB(1:1) = lbound(SrcParamData%BuckElemN)
+      UB(1:1) = ubound(SrcParamData%BuckElemN)
+      if (.not. allocated(DstParamData%BuckElemN)) then
+         allocate(DstParamData%BuckElemN(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%BuckElemN.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%BuckElemN = SrcParamData%BuckElemN
+   end if
+   if (allocated(SrcParamData%BuckMemID)) then
+      LB(1:1) = lbound(SrcParamData%BuckMemID)
+      UB(1:1) = ubound(SrcParamData%BuckMemID)
+      if (.not. allocated(DstParamData%BuckMemID)) then
+         allocate(DstParamData%BuckMemID(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%BuckMemID.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%BuckMemID = SrcParamData%BuckMemID
+   end if
+   if (allocated(SrcParamData%BuckPcr)) then
+      LB(1:1) = lbound(SrcParamData%BuckPcr)
+      UB(1:1) = ubound(SrcParamData%BuckPcr)
+      if (.not. allocated(DstParamData%BuckPcr)) then
+         allocate(DstParamData%BuckPcr(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%BuckPcr.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%BuckPcr = SrcParamData%BuckPcr
+   end if
 end subroutine
 
 subroutine SD_DestroyParam(ParamData, ErrStat, ErrMsg)
@@ -3468,6 +3522,18 @@ subroutine SD_DestroyParam(ParamData, ErrStat, ErrMsg)
       end do
       deallocate(ParamData%OutParam)
    end if
+   if (allocated(ParamData%BuckElem1)) then
+      deallocate(ParamData%BuckElem1)
+   end if
+   if (allocated(ParamData%BuckElemN)) then
+      deallocate(ParamData%BuckElemN)
+   end if
+   if (allocated(ParamData%BuckMemID)) then
+      deallocate(ParamData%BuckMemID)
+   end if
+   if (allocated(ParamData%BuckPcr)) then
+      deallocate(ParamData%BuckPcr)
+   end if
 end subroutine
 
 subroutine SD_PackParam(RF, Indata)
@@ -3658,6 +3724,11 @@ subroutine SD_PackParam(RF, Indata)
    call RegPack(RF, InData%BuckWarnU)
    call RegPack(RF, InData%BuckStopU)
    call RegPack(RF, InData%BuckK)
+   call RegPack(RF, InData%NBuckMem)
+   call RegPackAlloc(RF, InData%BuckElem1)
+   call RegPackAlloc(RF, InData%BuckElemN)
+   call RegPackAlloc(RF, InData%BuckMemID)
+   call RegPackAlloc(RF, InData%BuckPcr)
    if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
@@ -3879,6 +3950,11 @@ subroutine SD_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%BuckWarnU); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%BuckStopU); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%BuckK); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%NBuckMem); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%BuckElem1); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%BuckElemN); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%BuckMemID); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%BuckPcr); if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
 subroutine SD_CopyInput(SrcInputData, DstInputData, CtrlCode, ErrStat, ErrMsg)

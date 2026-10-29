@@ -29,6 +29,7 @@ Module SubDyn
    USE SubDyn_Tests, only: SD_Tests
    USE SD_FEM
    USE FEM, only: FINDLOCI
+   USE SD_Buckling, only: SD_BuckEIMin, SD_BuckCapacity
 
    IMPLICIT NONE
 
@@ -307,6 +308,11 @@ SUBROUTINE SD_Init( InitInput, u, p, x, xd, z, OtherState, y, m, Interval, InitO
    ! Set element properties (p%ElemProps)
    CALL SetElementProperties(Init, p, ErrStat2, ErrMsg2); if(Failed()) return
 
+   ! --- Per-member buckling table (Task 2): capacities Pcr for the per-member buckling screening check.
+   ! Must run after SetElementProperties (needs p%ElemProps) and SD_Discrt (needs Init%MemberElemStart/MemberNDiv),
+   ! and before OutSummary (:472) so the .sum table can print it.
+   CALL SD_BuckInit(Init, p, ErrStat2, ErrMsg2); if(Failed()) return
+
    !Store mapping between nodes and elements
    CALL NodeCon(Init, p, ErrStat2, ErrMsg2); if(Failed()) return
 
@@ -513,6 +519,86 @@ CONTAINS
    END SUBROUTINE CleanUp
 
 END SUBROUTINE SD_Init
+
+!----------------------------------------------------------------------------------------------------------------------------------
+!> SD_BuckInit builds the per-member buckling table used by the per-member buckling screening check
+!! (Task 3 computes utilization on every call from this table). One row per member, in member-index
+!! order (same order as Init%Members / p%NMembers). A member is excluded (BuckPcr = 0) if any of its
+!! elements is not a beam element (idMemberBeamCirc/BeamRect/BeamArb); e.g. a cable, rigid link,
+!! spring, or a mixed member. Only called when p%BuckModel > 0; otherwise NBuckMem is left at 0 and
+!! the Buck arrays stay unallocated (no new allocations on the default-off path).
+SUBROUTINE SD_BuckInit(Init, p, ErrStat, ErrMsg)
+   TYPE(SD_InitType),      INTENT(IN)    :: Init     !< Input data for initialization routine
+   TYPE(SD_ParameterType), INTENT(INOUT) :: p        !< Parameters
+   INTEGER(IntKi),         INTENT(OUT)   :: ErrStat  !< Error status of the operation
+   CHARACTER(*),           INTENT(OUT)   :: ErrMsg   !< Error message if ErrStat /= ErrID_None
+
+   INTEGER(IntKi)          :: ErrStat2
+   CHARACTER(ErrMsgLen)    :: ErrMsg2
+   INTEGER(IntKi)          :: iMem, iElemStart, iElemEnd, nElemMem, ie, idx
+   LOGICAL                 :: AllBeam
+   REAL(R8Ki)              :: Lm, EImin
+   REAL(R8Ki), ALLOCATABLE :: E(:), Ixx(:), Iyy(:)
+
+   ErrStat = ErrID_None
+   ErrMsg  = ""
+   p%NBuckMem = 0_IntKi
+
+   IF (p%BuckModel <= 0_IntKi) RETURN ! default-off: no new allocations
+
+   p%NBuckMem = p%NMembers
+   CALL AllocAry(p%BuckElem1, p%NBuckMem, 'p%BuckElem1', ErrStat2, ErrMsg2); if(Failed()) return
+   CALL AllocAry(p%BuckElemN, p%NBuckMem, 'p%BuckElemN', ErrStat2, ErrMsg2); if(Failed()) return
+   CALL AllocAry(p%BuckMemID, p%NBuckMem, 'p%BuckMemID', ErrStat2, ErrMsg2); if(Failed()) return
+   CALL AllocAry(p%BuckPcr,   p%NBuckMem, 'p%BuckPcr',   ErrStat2, ErrMsg2); if(Failed()) return
+
+   do iMem = 1, p%NMembers
+      iElemStart = Init%MemberElemStart(iMem)
+      iElemEnd   = iElemStart + Init%MemberNDiv(iMem) - 1_IntKi
+      nElemMem   = iElemEnd - iElemStart + 1_IntKi
+
+      p%BuckElem1(iMem) = iElemStart
+      p%BuckElemN(iMem) = iElemEnd
+      p%BuckMemID(iMem) = Init%Members(iMem, 1) ! user MemberID
+
+      ! Beam-only filter: test eType BEFORE touching any element property value
+      ! (rigid/spring elements keep the -9.99e36 sentinel in E/Ixx/Iyy).
+      AllBeam = .true.
+      do ie = iElemStart, iElemEnd
+         if ( .not. ( p%ElemProps(ie)%eType == idMemberBeamCirc .or. &
+                      p%ElemProps(ie)%eType == idMemberBeamRect .or. &
+                      p%ElemProps(ie)%eType == idMemberBeamArb ) ) then
+            AllBeam = .false.
+            exit
+         end if
+      end do
+
+      if (AllBeam) then
+         CALL AllocAry(E,   nElemMem, 'SD_BuckInit:E',   ErrStat2, ErrMsg2); if(Failed()) return
+         CALL AllocAry(Ixx, nElemMem, 'SD_BuckInit:Ixx', ErrStat2, ErrMsg2); if(Failed()) return
+         CALL AllocAry(Iyy, nElemMem, 'SD_BuckInit:Iyy', ErrStat2, ErrMsg2); if(Failed()) return
+         Lm = 0.0_R8Ki
+         do idx = 1, nElemMem
+            ie       = iElemStart + idx - 1_IntKi
+            E(idx)   = real(p%ElemProps(ie)%YoungE, R8Ki)
+            Ixx(idx) = real(p%ElemProps(ie)%Ixx,    R8Ki)
+            Iyy(idx) = real(p%ElemProps(ie)%Iyy,    R8Ki)
+            Lm       = Lm + real(p%ElemProps(ie)%Length, R8Ki)
+         end do
+         EImin = SD_BuckEIMin(E, Ixx, Iyy)
+         p%BuckPcr(iMem) = SD_BuckCapacity(p%BuckModel, EImin, Lm, real(p%BuckK, R8Ki))
+         deallocate(E, Ixx, Iyy)
+      else
+         p%BuckPcr(iMem) = 0.0_R8Ki ! excluded: non-beam member
+      end if
+   end do
+
+CONTAINS
+   LOGICAL FUNCTION Failed()
+        call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, 'SD_BuckInit')
+        Failed =  ErrStat >= AbortErrLev
+   END FUNCTION Failed
+END SUBROUTINE SD_BuckInit
 
 !----------------------------------------------------------------------------------------------------------------------------------
 !> SD_InitVars initializes the variables for this module for use by the solver and linearization
@@ -4372,6 +4458,10 @@ SUBROUTINE OutSummary(Init, p, m, InitInput, CBparams, Modes, Omega, Omega_Gy, E
    character(len=*),parameter :: ReFmt='ES15.6E2'
    character(len=*),parameter :: SFmt='A15,1x' ! Need +1 for comma compared to ReFmt
    character(len=*),parameter :: IFmt='I7'
+   ! Variables for the per-member buckling table
+   INTEGER(IntKi)          :: iB, ieB, idxB, iBuckElemStart, iBuckElemEnd, nBuckElemMem
+   REAL(R8Ki)              :: BuckL, BuckEImin
+   REAL(R8Ki), ALLOCATABLE :: BuckE(:), BuckIxx(:), BuckIyy(:)
    !
    ErrStat = ErrID_None
    ErrMsg  = ""
@@ -4550,6 +4640,32 @@ SUBROUTINE OutSummary(Init, p, m, InitInput, CBparams, Modes, Omega, Omega_Gy, E
       call yaml_write_var(UnSum, 'BuckWarnU', p%BuckWarnU, ReFmt, ErrStat2, ErrMsg2, comment='Warn once per member when U = P/Pcr reaches this (-)')
       call yaml_write_var(UnSum, 'BuckStopU', p%BuckStopU, ReFmt, ErrStat2, ErrMsg2, comment='Abort the run when U reaches this (0: never) (-)')
       call yaml_write_var(UnSum, 'BuckK'    , p%BuckK    , ReFmt, ErrStat2, ErrMsg2, comment='Effective-length factor K for all members (-)')
+      WRITE(UnSum, '()')
+      WRITE(UnSum, '(A,I6)')  '#Per-member buckling table (NBuckMem):',p%NBuckMem
+      WRITE(UnSum, '(A10,A8,3(A15))')  '#MemberID',     'NDiv',       'L_[m]',       'EI_min_[N.m^2]',       'Pcr_[N]'
+      do iB = 1, p%NBuckMem
+         iBuckElemStart = p%BuckElem1(iB)
+         iBuckElemEnd   = p%BuckElemN(iB)
+         nBuckElemMem   = iBuckElemEnd - iBuckElemStart + 1
+         BuckL = sum( real(p%ElemProps(iBuckElemStart:iBuckElemEnd)%Length, R8Ki) ) ! member length, valid for any element type
+         if (p%BuckPcr(iB) <= 0.0_R8Ki) then
+            ! Excluded member (contains a non-beam element): do not touch sentinel E/Ixx/Iyy values.
+            WRITE(UnSum, '("#",I10,I8,ES15.6E2,2(A15))') p%BuckMemID(iB), nBuckElemMem, real(BuckL,ReKi), 'excluded', 'excluded'
+         else
+            CALL AllocAry(BuckE,   nBuckElemMem, 'BuckE',   ErrStat2, ErrMsg2); if(Failed()) return
+            CALL AllocAry(BuckIxx, nBuckElemMem, 'BuckIxx', ErrStat2, ErrMsg2); if(Failed()) return
+            CALL AllocAry(BuckIyy, nBuckElemMem, 'BuckIyy', ErrStat2, ErrMsg2); if(Failed()) return
+            do idxB = 1, nBuckElemMem
+               ieB            = iBuckElemStart + idxB - 1
+               BuckE(idxB)    = real(p%ElemProps(ieB)%YoungE, R8Ki)
+               BuckIxx(idxB)  = real(p%ElemProps(ieB)%Ixx,    R8Ki)
+               BuckIyy(idxB)  = real(p%ElemProps(ieB)%Iyy,    R8Ki)
+            enddo
+            BuckEImin = SD_BuckEIMin(BuckE, BuckIxx, BuckIyy)
+            deallocate(BuckE, BuckIxx, BuckIyy)
+            WRITE(UnSum, '("#",I10,I8,3(ES15.6E2))') p%BuckMemID(iB), nBuckElemMem, real(BuckL,ReKi), real(BuckEImin,ReKi), real(p%BuckPcr(iB),ReKi)
+         end if
+      enddo
    endif
    WRITE(UnSum, '(A,I6)')  '#Number of circular-section beam properties (NProps):',Init%NPropBC
    WRITE(UnSum, '(A8,5(A15))')  '#Prop No.',     'YoungE',       'ShearG',       'MatDens',     'XsecD',      'XsecT'
