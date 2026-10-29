@@ -350,6 +350,10 @@ IMPLICIT NONE
     INTEGER(IntKi)  :: OutAllInt = 0_IntKi      !< Integer version of OutAll [-]
     INTEGER(IntKi)  :: OutAllDims = 0_IntKi      !< Integer version of OutAll [-]
     INTEGER(IntKi)  :: OutDec = 0_IntKi      !< Output Decimation for Requested Channels [-]
+    INTEGER(IntKi)  :: BuckModel = 0_IntKi      !< Buckling check {0: off, 1: Euler elastic} (switch) [-]
+    REAL(ReKi)  :: BuckWarnU = 0.0_ReKi      !< Warn once per member when U = P/Pcr reaches this (-) [-]
+    REAL(ReKi)  :: BuckStopU = 0.0_ReKi      !< Abort the run when U reaches this {0: never} (-) [-]
+    REAL(ReKi)  :: BuckK = 0.0_ReKi      !< Effective-length factor K for all members (-) [-]
   END TYPE SD_ParameterType
 ! =======================
 ! =========  SD_InputType  =======
@@ -3181,6 +3185,10 @@ subroutine SD_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
    DstParamData%OutAllInt = SrcParamData%OutAllInt
    DstParamData%OutAllDims = SrcParamData%OutAllDims
    DstParamData%OutDec = SrcParamData%OutDec
+   DstParamData%BuckModel = SrcParamData%BuckModel
+   DstParamData%BuckWarnU = SrcParamData%BuckWarnU
+   DstParamData%BuckStopU = SrcParamData%BuckStopU
+   DstParamData%BuckK = SrcParamData%BuckK
 end subroutine
 
 subroutine SD_DestroyParam(ParamData, ErrStat, ErrMsg)
@@ -3646,6 +3654,10 @@ subroutine SD_PackParam(RF, Indata)
    call RegPack(RF, InData%OutAllInt)
    call RegPack(RF, InData%OutAllDims)
    call RegPack(RF, InData%OutDec)
+   call RegPack(RF, InData%BuckModel)
+   call RegPack(RF, InData%BuckWarnU)
+   call RegPack(RF, InData%BuckStopU)
+   call RegPack(RF, InData%BuckK)
    if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
@@ -3863,6 +3875,10 @@ subroutine SD_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%OutAllInt); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%OutAllDims); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%OutDec); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%BuckModel); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%BuckWarnU); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%BuckStopU); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%BuckK); if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
 subroutine SD_CopyInput(SrcInputData, DstInputData, CtrlCode, ErrStat, ErrMsg)

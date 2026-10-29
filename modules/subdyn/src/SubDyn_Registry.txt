@@ -302,6 +302,10 @@ typedef  ^  ParameterType  LOGICAL         OutReact      -  -  -  "Flag to check
 typedef  ^  ParameterType  IntKi           OutAllInt     -  -  -  "Integer version of OutAll"
 typedef  ^  ParameterType  IntKi           OutAllDims    -  -  -  "Integer version of OutAll"
 typedef  ^  ParameterType  IntKi           OutDec        -  -  -  "Output Decimation for Requested Channels"
+typedef  ^  ParameterType  IntKi           BuckModel     -  -  -  "Buckling check {0: off, 1: Euler elastic} (switch)"
+typedef  ^  ParameterType  ReKi            BuckWarnU     -  -  -  "Warn once per member when U = P/Pcr reaches this (-)"
+typedef  ^  ParameterType  ReKi            BuckStopU     -  -  -  "Abort the run when U reaches this {0: never} (-)"
+typedef  ^  ParameterType  ReKi            BuckK         -  -  -  "Effective-length factor K for all members (-)"
 
 # ============================== Inputs ============================================================================================================================================
 typedef  ^  InputType   MeshType    TPMesh        {:}      -   - "Transition piece inputs on a point mesh"

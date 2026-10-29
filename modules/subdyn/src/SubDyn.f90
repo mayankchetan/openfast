@@ -1653,8 +1653,37 @@ CALL ReadLVar(UnIn, SDInputFile, p%OutAll    , 'OutAll' , 'Output all Member For
 !Store an integer version of it
 p%OutAllInt= 1
 IF ( .NOT. p%OutAll ) p%OutAllInt= 0
-CALL ReadIVar(UnIn, SDInputFile, p%OutSwtch, 'OutSwtch', 'Output to which file variable',ErrStat2, ErrMsg2, UnEc ); if(Failed()) return
+! --- Reading BuckModel, BuckWarnU, BuckStopU and BuckK (optional, backward compatibility if missing)
+read(UnIn,'(A)',iostat=ErrStat2) Line
+call Conv2UC(Line)  ! to uppercase
+if (index(Line, 'BUCKMODEL')>1) then
+   read(Line, *, iostat=ErrStat2) p%BuckModel
+   ErrMsg2='Error reading BuckModel in file:'//trim(SDInputFile)
+   if(Failed()) return
+
+   CALL ReadVar( UnIn, SDInputFile, p%BuckWarnU, 'BuckWarnU', 'Warn once per member when U = P/Pcr reaches this (-)', ErrStat2, ErrMsg2, UnEc ); if(Failed()) return
+   CALL ReadVar( UnIn, SDInputFile, p%BuckStopU, 'BuckStopU', 'Abort the run when U reaches this (0: never) (-)'    , ErrStat2, ErrMsg2, UnEc ); if(Failed()) return
+   CALL ReadVar( UnIn, SDInputFile, p%BuckK    , 'BuckK'    , 'Effective-length factor K for all members (-)'      , ErrStat2, ErrMsg2, UnEc ); if(Failed()) return
+
+   CALL ReadIVar(UnIn, SDInputFile, p%OutSwtch, 'OutSwtch', 'Output to which file variable',ErrStat2, ErrMsg2, UnEc ); if(Failed()) return
+else
+   p%BuckModel = 0
+   p%BuckWarnU = 0.8_ReKi
+   p%BuckStopU = 0.0_ReKi
+   p%BuckK     = 1.0_ReKi
+
+   read(Line, *, iostat=ErrStat2) p%OutSwtch
+   ErrMsg2='Error reading OutSwtch in file:'//trim(SDInputFile)
+   if(Failed()) return
+endif
 IF (Check( ( p%OutSwtch < 1 ) .OR. ( p%OutSwtch > 3) ,'OutSwtch must be >0 and <4')) return
+! --- Validate buckling-check inputs
+IF (Check( ( p%BuckModel < 0 ) .OR. ( p%BuckModel > 1) ,'BuckModel must be 0 (off) or 1 (Euler elastic)')) return
+IF ( p%BuckModel > 0 ) THEN
+   IF (Check( p%BuckWarnU <= 0.0_ReKi ,'BuckWarnU must be greater than 0')) return
+   IF (Check( p%BuckStopU <  0.0_ReKi ,'BuckStopU must be greater than or equal to 0')) return
+   IF (Check( p%BuckK     <= 0.0_ReKi ,'BuckK must be greater than 0')) return
+ENDIF
 
 Swtch: SELECT CASE (p%OutSwtch)
  CASE (1, 3) Swtch
@@ -4515,6 +4544,13 @@ SUBROUTINE OutSummary(Init, p, m, InitInput, CBparams, Modes, Omega, Omega_Gy, E
    WRITE(UnSum, '(A)') SectionDivide
    WRITE(UnSum, '(A)') '#User inputs'
    WRITE(UnSum, '()')
+   if (p%BuckModel > 0) then
+      WRITE(UnSum, '(A)') '#Buckling check: model, WarnU, StopU, K'
+      call yaml_write_var(UnSum, 'BuckModel', p%BuckModel, IFmt, ErrStat2, ErrMsg2, comment='Buckling check {0: off, 1: Euler elastic} (switch)')
+      call yaml_write_var(UnSum, 'BuckWarnU', p%BuckWarnU, ReFmt, ErrStat2, ErrMsg2, comment='Warn once per member when U = P/Pcr reaches this (-)')
+      call yaml_write_var(UnSum, 'BuckStopU', p%BuckStopU, ReFmt, ErrStat2, ErrMsg2, comment='Abort the run when U reaches this (0: never) (-)')
+      call yaml_write_var(UnSum, 'BuckK'    , p%BuckK    , ReFmt, ErrStat2, ErrMsg2, comment='Effective-length factor K for all members (-)')
+   endif
    WRITE(UnSum, '(A,I6)')  '#Number of circular-section beam properties (NProps):',Init%NPropBC
    WRITE(UnSum, '(A8,5(A15))')  '#Prop No.',     'YoungE',       'ShearG',       'MatDens',     'XsecD',      'XsecT'
    WRITE(UnSum, '("#",I8, ES15.6E2,ES15.6E2,ES15.6E2,ES15.6E2,ES15.6E2 ) ') (NINT(Init%PropsBC(i, 1)), (Init%PropsBC(i, j), j = 2, 6), i = 1, Init%NPropBC)
