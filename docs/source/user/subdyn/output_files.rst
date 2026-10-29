@@ -106,6 +106,16 @@ including:
 -  Substructure center of mass coordinates in the global coordinate
    system.
 
+-  If the buckling check is on (**BuckModel** > 0, see
+   :numref:`SD_Buckling`), an echo of the four buckling-check inputs
+   (**BuckModel**, **BuckWarnU**, **BuckStopU**, **BuckK**), followed by
+   a per-member table listing, for each checked member, its
+   **MemberID**, number of elements, length, minimum bending stiffness
+   (:math:`EI_{min}`), and Euler critical buckling load (:math:`P_{cr}`).
+   A member excluded from the check (one containing a rigid link, cable,
+   or spring) is listed with its length, and "excluded" in place of
+   :math:`EI_{min}` and :math:`P_{cr}`.
+
 The various sections of the summary file and variables are
 self-explanatory and easily identifiable in the file.
 
@@ -123,4 +133,20 @@ simulation time step. The data channels are specified in the SDOutList
 section of the input file. The column format of the SubDyn-generated
 file is specified using the **OutFmt** and **OutSFmt** parameters of
 the input file.
+
+If the buckling check is on (**BuckModel** > 0, see
+:numref:`SD_Buckling`), **BuckUMax**, **BuckUMem**, and one
+**M**\ :math:`\alpha`\ **BuckU** column per member-output list entry are
+appended after the channels requested in SDOutList and, if **OutAll**
+is true, after the **OutAll** columns. The same columns, in the same
+order, are appended to the main OpenFAST results file
+(**OutRootName.out** or **OutRootName.outb**) when SubDyn is coupled to
+FAST. **BuckUMax** is the largest member utilization :math:`U=P/P_{cr}`
+over all checked members (units: (-)); **BuckUMem** is the user
+**MemberID** of that member, or 0 if every member has :math:`U=0`
+(units: (-)). **M**\ :math:`\alpha`\ **BuckU** is the utilization of the
+:math:`\alpha`-th member in the MEMBER OUTPUT LIST table (units: (-)),
+using the same member index :math:`\alpha` as the **M**\ :math:`\alpha`
+**N**\ :math:`\beta` channels. These channels are not available as
+linearization outputs.
 

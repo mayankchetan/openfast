@@ -2453,6 +2453,65 @@ member has more than one element, the end forces are linearly extrapolated from 
 
 
 
+.. _SD_BuckTheory:
+
+Member Buckling Check
+~~~~~~~~~~~~~~~~~~~~~~
+
+SubDyn can optionally screen each member for Euler elastic buckling (see
+:numref:`SD_Buckling` for the input lines). A member is defined joint to
+joint. The check runs only on members made entirely of beam elements; a
+member containing a rigid link, a cable, or a spring is excluded, and its
+utilization is reported as 0.
+
+For a prismatic member of length :math:`L` and weak-axis bending stiffness
+:math:`EI`, the Euler critical buckling load is
+
+.. math:: :label: buck_Pcr
+
+   P_{cr} = \frac{\pi^2 EI}{(KL)^2}
+
+:math:`K` is the effective-length factor, a single user input (**BuckK**)
+applied to every member; it depends on the end conditions of the member and
+is not derived from the model's actual boundary conditions. :math:`L` is the
+sum of the element lengths of the member, and :math:`EI` is the minimum, over
+the member's elements, of the product of Young's modulus and the smaller of
+the two second moments of area, :math:`EI = \min_e\left(E_e \min(I_{xx,e}, I_{yy,e})\right)`.
+This picks up weak-axis bending and a tapered or non-uniform member.
+
+The member utilization is :math:`U = P/P_{cr}`, where :math:`P` is the
+largest compressive (negative) axial force found among the member's elements.
+Each element's axial force is computed from the element's constant axial
+strain, i.e., the force is exact at the element midpoint but constant along
+the element. Under a distributed axial load along the member (e.g.,
+self-weight or hydrodynamic loads), the true peak axial force occurs at the
+element ends and is underestimated by about :math:`w L_e/2`, where :math:`w`
+is the distributed load per unit length and :math:`L_e` is the element
+length. For members carrying significant distributed axial load, use at
+least **NDiv** = 4 sub-elements so this underestimate stays small.
+
+The axial force is computed from the element's linear kinematics, which is a
+further approximation. A rigid-body rotation :math:`\theta` of an otherwise
+unstrained element produces a spurious axial force
+:math:`N=-EA(1-\cos\theta)`, second order in :math:`\theta`, that is not a
+real buckling signal. Large point loads or moments applied directly along a
+member, rather than lumped at its end joints, should be solved with
+**SttcSolve** (the static-improvement method) or with enough Craig-Bampton
+modes retained so that the element rotations used in the check stay small.
+
+SubDyn warns once per member when the accepted (non-perturbed) :math:`U`
+reaches **BuckWarnU**, and can abort the run when :math:`U` reaches
+**BuckStopU**. Because the check only evaluates accepted time steps, the
+warning fires one time step after the step that first reached the threshold,
+and the warning message names the accepted time at which the threshold was
+reached, not the current time. A final warn-only check runs at the end of
+the simulation; it is skipped when the run performed a linearization, since
+the last accepted step is not necessarily representative of the run.
+
+The check is a screening estimate, not a substitute for a structural
+buckling code check. It does not apply knock-down factors from design
+standards such as ASCE 10, AISC 360, or DNV-RP-C202.
+
 .. _SD_Reaction:
 
 Reaction Calculation

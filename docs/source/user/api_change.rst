@@ -20,6 +20,8 @@ OLAF now selects the regularization function for the vortex particles separately
 
 MoorDyn now includes slip supports that only constrain motion in the line normal direction, like a hoop the line goes through, and apply only friction in the line tangent direction. Slip supports can be added in the input file under an optional new section called ``Slip Supports``. See :ref:`MD-SlipSupport` for details.
 
+SubDyn gained an optional per-member Euler buckling screening check. Four optional lines (``BuckModel``, ``BuckWarnU``, ``BuckStopU``, ``BuckK``) are inserted after ``OutAll`` (line n-1) in the primary SubDyn input file: the lines at n, n+1, n+2, and n+3 below were inserted after line n-1. The four lines must be present together or absent together: omitting all four keeps the previous input-file format and behavior unchanged (the check is off by default).
+
 ============================================= ======== ==================== ==========================================================================================================================================================================================================================================================================================================
 Added in OpenFAST `5.1.0`
 --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -41,6 +43,10 @@ AeroDyn                                       \*       NumGSMembers         0   
 AeroDyn                                       \*                            GSMemberID  GSMJointID1  GSMJointID2     GSMDia1       GSMDia2     GSMCd1        GSMCd2        GSMTI1       GSMTI2       GSMDiv
 AeroDyn                                       \*                            (-)            (-)          (-)           (m)           (m)          (-)           (-)          (-)          (-)           (m)
 OLAF                                          26       RegFunctionPart      default  RegFunctionPart - Particle regularization function {0: None, 1: Exponential, 2: Compact, "default": 2} [only if VelocityMethod=2,3] (switch)
+SubDyn                                        n        BuckModel            1  BuckModel   - Buckling check {0: off, 1: Euler elastic} (switch)
+SubDyn                                        n+1      BuckWarnU            0.8  BuckWarnU   - Warn once per member when U = P/Pcr reaches this (-)
+SubDyn                                        n+2      BuckStopU            0  BuckStopU   - Abort the run when U reaches this {0: never} (-)
+SubDyn                                        n+3      BuckK                1.0  BuckK       - Effective-length factor K for all members (-)
 MoorDyn                                       \*                            ---------------------- SLIP SUPPORTS ------------------------------------------------
 MoorDyn                                       \*                              ID   Point   Line   Width     K     Zeta    MuS    MuK    VTol      VS    StickDisp
 MoorDyn                                       \*                              (-)   (-)    (-)     (h)    (N/m)    (-)    (-)    (-)    (m/s)    (m/s)     (m)
