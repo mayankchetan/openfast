@@ -311,6 +311,9 @@ typedef  ^  ParameterType  IntKi           BuckElem1   {:}  -  -  "First element
 typedef  ^  ParameterType  IntKi           BuckElemN   {:}  -  -  "Last element index (in p%Elems/p%ElemProps) of each member in the buckling table"
 typedef  ^  ParameterType  IntKi           BuckMemID   {:}  -  -  "User MemberID of each member in the buckling table"
 typedef  ^  ParameterType  R8Ki            BuckPcr     {:}  -  -  "Buckling capacity (critical axial load) of each member (N); 0 means excluded (non-beam member)"
+typedef  ^  ParameterType  IntKi           NumBuckOuts   -  -  -  "Number of appended buckling WriteOutput channels (2+NMOutputs if BuckModel>0, else 0)"
+typedef  ^  ParameterType  IntKi           iBuckOut0     -  -  -  "WriteOutput offset before the buckling channels (NumOuts + OutAllInt*OutAllDims)"
+typedef  ^  ParameterType  IntKi           BuckOutMem  {:}  -  -  "Buckling-table member index (1:NBuckMem) for each requested member output, MOutLst(alpha)%MemberID -> index; 0 if BuckModel=0"
 
 # ============================== Inputs ============================================================================================================================================
 typedef  ^  InputType   MeshType    TPMesh        {:}      -   - "Transition piece inputs on a point mesh"
@@ -369,6 +372,8 @@ typedef  ^    MiscVarType    IntKi          Decimat     -  -  -    "Current outp
 typedef  ^    MiscVarType    ReKi           Fext      {:} -  -     "External loads on unconstrained DOFs"  "-"
 typedef  ^    MiscVarType    ReKi           Fext_red  {:} -  -     "External loads on constrained DOFs, Fext_red= T^t Fext"  "-"
 typedef  ^    MiscVarType    R8Ki           FG        {:} -  -     "Gravity force vector (without initial cable force T0) based on the instantaneous platform orientation, not reduced (floating only)"  N
+typedef  ^    MiscVarType    R8Ki           BuckU     {:} -  -     "Per-member buckling utilization U=P/Pcr, updated every SD_CalcOutput call, size p%NBuckMem"  "-"
+typedef  ^    MiscVarType    R8Ki           BuckN     {:} -  -     "Scratch: element axial forces of the member currently being processed by SD_BuckCalc, sized to the largest member in the buckling table (avoids per-call allocation)"  N
 # SIM
 typedef  ^    MiscVarType    ReKi           UL_SIM        {:}  -  -  "UL for SIM = PhiL qL0- PhiM qm0, size nL" 
 typedef  ^    MiscVarType    ReKi           UL_0m         {:}  -  -  "Intermediate UL term for SIM = PhiM qm0, size nL" 

@@ -359,6 +359,9 @@ IMPLICIT NONE
     INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: BuckElemN      !< Last element index (in p%Elems/p%ElemProps) of each member in the buckling table [-]
     INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: BuckMemID      !< User MemberID of each member in the buckling table [-]
     REAL(R8Ki) , DIMENSION(:), ALLOCATABLE  :: BuckPcr      !< Buckling capacity (critical axial load) of each member (N); 0 means excluded (non-beam member) [-]
+    INTEGER(IntKi)  :: NumBuckOuts = 0_IntKi      !< Number of appended buckling WriteOutput channels (2+NMOutputs if BuckModel>0, else 0) [-]
+    INTEGER(IntKi)  :: iBuckOut0 = 0_IntKi      !< WriteOutput offset before the buckling channels (NumOuts + OutAllInt*OutAllDims) [-]
+    INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: BuckOutMem      !< Buckling-table member index (1:NBuckMem) for each requested member output, MOutLst(alpha)%MemberID -> index; 0 if BuckModel=0 [-]
   END TYPE SD_ParameterType
 ! =======================
 ! =========  SD_InputType  =======
@@ -421,6 +424,8 @@ IMPLICIT NONE
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: Fext      !< External loads on unconstrained DOFs [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: Fext_red      !< External loads on constrained DOFs, Fext_red= T^t Fext [-]
     REAL(R8Ki) , DIMENSION(:), ALLOCATABLE  :: FG      !< Gravity force vector (without initial cable force T0) based on the instantaneous platform orientation, not reduced (floating only) [N]
+    REAL(R8Ki) , DIMENSION(:), ALLOCATABLE  :: BuckU      !< Per-member buckling utilization U=P/Pcr, updated every SD_CalcOutput call, size p%NBuckMem [-]
+    REAL(R8Ki) , DIMENSION(:), ALLOCATABLE  :: BuckN      !< Scratch: element axial forces of the member currently being processed by SD_BuckCalc, sized to the largest member in the buckling table (avoids per-call allocation) [N]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: UL_SIM      !< UL for SIM = PhiL qL0- PhiM qm0, size nL [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: UL_0m      !< Intermediate UL term for SIM = PhiM qm0, size nL [-]
   END TYPE SD_MiscVarType
@@ -3243,6 +3248,20 @@ subroutine SD_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
       end if
       DstParamData%BuckPcr = SrcParamData%BuckPcr
    end if
+   DstParamData%NumBuckOuts = SrcParamData%NumBuckOuts
+   DstParamData%iBuckOut0 = SrcParamData%iBuckOut0
+   if (allocated(SrcParamData%BuckOutMem)) then
+      LB(1:1) = lbound(SrcParamData%BuckOutMem)
+      UB(1:1) = ubound(SrcParamData%BuckOutMem)
+      if (.not. allocated(DstParamData%BuckOutMem)) then
+         allocate(DstParamData%BuckOutMem(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%BuckOutMem.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%BuckOutMem = SrcParamData%BuckOutMem
+   end if
 end subroutine
 
 subroutine SD_DestroyParam(ParamData, ErrStat, ErrMsg)
@@ -3534,6 +3553,9 @@ subroutine SD_DestroyParam(ParamData, ErrStat, ErrMsg)
    if (allocated(ParamData%BuckPcr)) then
       deallocate(ParamData%BuckPcr)
    end if
+   if (allocated(ParamData%BuckOutMem)) then
+      deallocate(ParamData%BuckOutMem)
+   end if
 end subroutine
 
 subroutine SD_PackParam(RF, Indata)
@@ -3729,6 +3751,9 @@ subroutine SD_PackParam(RF, Indata)
    call RegPackAlloc(RF, InData%BuckElemN)
    call RegPackAlloc(RF, InData%BuckMemID)
    call RegPackAlloc(RF, InData%BuckPcr)
+   call RegPack(RF, InData%NumBuckOuts)
+   call RegPack(RF, InData%iBuckOut0)
+   call RegPackAlloc(RF, InData%BuckOutMem)
    if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
@@ -3955,6 +3980,9 @@ subroutine SD_UnPackParam(RF, OutData)
    call RegUnpackAlloc(RF, OutData%BuckElemN); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BuckMemID); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BuckPcr); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%NumBuckOuts); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%iBuckOut0); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%BuckOutMem); if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
 subroutine SD_CopyInput(SrcInputData, DstInputData, CtrlCode, ErrStat, ErrMsg)
@@ -4660,6 +4688,30 @@ subroutine SD_CopyMisc(SrcMiscData, DstMiscData, CtrlCode, ErrStat, ErrMsg)
       end if
       DstMiscData%FG = SrcMiscData%FG
    end if
+   if (allocated(SrcMiscData%BuckU)) then
+      LB(1:1) = lbound(SrcMiscData%BuckU)
+      UB(1:1) = ubound(SrcMiscData%BuckU)
+      if (.not. allocated(DstMiscData%BuckU)) then
+         allocate(DstMiscData%BuckU(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstMiscData%BuckU.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstMiscData%BuckU = SrcMiscData%BuckU
+   end if
+   if (allocated(SrcMiscData%BuckN)) then
+      LB(1:1) = lbound(SrcMiscData%BuckN)
+      UB(1:1) = ubound(SrcMiscData%BuckN)
+      if (.not. allocated(DstMiscData%BuckN)) then
+         allocate(DstMiscData%BuckN(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstMiscData%BuckN.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstMiscData%BuckN = SrcMiscData%BuckN
+   end if
    if (allocated(SrcMiscData%UL_SIM)) then
       LB(1:1) = lbound(SrcMiscData%UL_SIM)
       UB(1:1) = ubound(SrcMiscData%UL_SIM)
@@ -4810,6 +4862,12 @@ subroutine SD_DestroyMisc(MiscData, ErrStat, ErrMsg)
    if (allocated(MiscData%FG)) then
       deallocate(MiscData%FG)
    end if
+   if (allocated(MiscData%BuckU)) then
+      deallocate(MiscData%BuckU)
+   end if
+   if (allocated(MiscData%BuckN)) then
+      deallocate(MiscData%BuckN)
+   end if
    if (allocated(MiscData%UL_SIM)) then
       deallocate(MiscData%UL_SIM)
    end if
@@ -4865,6 +4923,8 @@ subroutine SD_PackMisc(RF, Indata)
    call RegPackAlloc(RF, InData%Fext)
    call RegPackAlloc(RF, InData%Fext_red)
    call RegPackAlloc(RF, InData%FG)
+   call RegPackAlloc(RF, InData%BuckU)
+   call RegPackAlloc(RF, InData%BuckN)
    call RegPackAlloc(RF, InData%UL_SIM)
    call RegPackAlloc(RF, InData%UL_0m)
    if (RegCheckErr(RF, RoutineName)) return
@@ -4920,6 +4980,8 @@ subroutine SD_UnPackMisc(RF, OutData)
    call RegUnpackAlloc(RF, OutData%Fext); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%Fext_red); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%FG); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%BuckU); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%BuckN); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%UL_SIM); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%UL_0m); if (RegCheckErr(RF, RoutineName)) return
 end subroutine

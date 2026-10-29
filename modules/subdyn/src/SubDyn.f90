@@ -29,7 +29,7 @@ Module SubDyn
    USE SubDyn_Tests, only: SD_Tests
    USE SD_FEM
    USE FEM, only: FINDLOCI
-   USE SD_Buckling, only: SD_BuckEIMin, SD_BuckCapacity
+   USE SD_Buckling, only: SD_BuckEIMin, SD_BuckCapacity, SD_BuckAxialForce, SD_BuckMemberU
 
    IMPLICIT NONE
 
@@ -539,6 +539,8 @@ SUBROUTINE SD_BuckInit(Init, p, ErrStat, ErrMsg)
    LOGICAL                 :: AllBeam
    REAL(R8Ki)              :: Lm, EImin
    REAL(R8Ki), ALLOCATABLE :: E(:), Ixx(:), Iyy(:)
+   INTEGER(IntKi)          :: I, nExcluded
+   CHARACTER(1024)         :: ExcludedList
 
    ErrStat = ErrID_None
    ErrMsg  = ""
@@ -593,12 +595,73 @@ SUBROUTINE SD_BuckInit(Init, p, ErrStat, ErrMsg)
       end if
    end do
 
+   ! --- Map each requested member-output entry (p%MOutLst, read in SD_Input) to its row in the
+   ! buckling table above: same MemberID->index convention as the M<alpha>Nxxx channels
+   ! (SubDyn_Output.f90:106). Used by SD_CalcOutput to fill the M<alpha>BuckU WriteOutput channels
+   ! (Task 3). A listed member that is not all-beam (rigid link, spring, or cable; BuckPcr=0) always
+   ! reports U=0; print one info line at init naming those (no per-call warning, no sentinel value).
+   IF (p%NMOutputs > 0) THEN
+      CALL AllocAry(p%BuckOutMem, p%NMOutputs, 'p%BuckOutMem', ErrStat2, ErrMsg2); if(Failed()) return
+      ExcludedList = ''
+      nExcluded    = 0
+      DO I = 1, p%NMOutputs
+         p%BuckOutMem(I) = FINDLOCI(Init%Members(:,1), p%MOutLst(I)%MemberID)
+         IF (p%BuckPcr(p%BuckOutMem(I)) <= 0.0_R8Ki) THEN
+            nExcluded    = nExcluded + 1
+            ExcludedList = TRIM(ExcludedList)//' '//TRIM(Num2LStr(p%MOutLst(I)%MemberID))
+         END IF
+      END DO
+      IF (nExcluded > 0) THEN
+         CALL WrScr('   SubDyn: M<n>BuckU will always read 0 for requested member-output member(s)'// &
+                     TRIM(ExcludedList)//' (not an all-beam member: rigid link, spring, or cable).')
+      END IF
+   END IF
+
 CONTAINS
    LOGICAL FUNCTION Failed()
         call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, 'SD_BuckInit')
         Failed =  ErrStat >= AbortErrLev
    END FUNCTION Failed
 END SUBROUTINE SD_BuckInit
+
+!----------------------------------------------------------------------------------------------------------------------------------
+!> SD_BuckCalc updates m%BuckU(1:p%NBuckMem), the per-member buckling utilization U=P/Pcr, from the
+!! current m%U_full_elast. Called from SD_CalcOutput right after GetUFulls, on every call (including
+!! perturbed/Jacobian calls -- Task 4 adds the warn/stop latch and its InPerturb guard on top of this
+!! per-call U). Only called when p%BuckModel > 0 (p%NBuckMem = 0 otherwise, so the loop below is a
+!! no-op and m%BuckU stays unallocated).
+!! Uses m%U_full_elast and p%ElemsDOF (NOT p%NodesDOF: a pin/ball/universal joint node has more than
+!! 6 DOFs, so element-local DOF indices must come from p%ElemsDOF).
+SUBROUTINE SD_BuckCalc(p, m, ErrStat, ErrMsg)
+   TYPE(SD_ParameterType), INTENT(IN)    :: p        !< Parameters
+   TYPE(SD_MiscVarType),   INTENT(INOUT) :: m        !< Misc/optimization variables
+   INTEGER(IntKi),         INTENT(OUT)   :: ErrStat  !< Error status of the operation
+   CHARACTER(*),           INTENT(OUT)   :: ErrMsg   !< Error message if ErrStat /= ErrID_None
+
+   INTEGER(IntKi) :: iMem, ie, idx, nElemMem
+   REAL(R8Ki)     :: ez(3), u1(3), u2(3)
+
+   ErrStat = ErrID_None
+   ErrMsg  = ""
+
+   DO iMem = 1, p%NBuckMem
+      IF (p%BuckPcr(iMem) <= 0.0_R8Ki) THEN
+         m%BuckU(iMem) = 0.0_R8Ki ! excluded member (non-beam): no check
+         CYCLE
+      END IF
+      nElemMem = p%BuckElemN(iMem) - p%BuckElem1(iMem) + 1_IntKi
+      DO idx = 1, nElemMem
+         ie           = p%BuckElem1(iMem) + idx - 1_IntKi
+         ez           = p%ElemProps(ie)%DirCos(:,3)
+         u1           = m%U_full_elast(p%ElemsDOF(1:3,ie))
+         u2           = m%U_full_elast(p%ElemsDOF(7:9,ie))
+         m%BuckN(idx) = SD_BuckAxialForce(real(p%ElemProps(ie)%YoungE, R8Ki), real(p%ElemProps(ie)%Area, R8Ki), &
+                                           real(p%ElemProps(ie)%Length, R8Ki), ez, u1, u2)
+      END DO
+      m%BuckU(iMem) = SD_BuckMemberU(m%BuckN(1:nElemMem), p%BuckPcr(iMem))
+   END DO
+
+END SUBROUTINE SD_BuckCalc
 
 !----------------------------------------------------------------------------------------------------------------------------------
 !> SD_InitVars initializes the variables for this module for use by the solver and linearization
@@ -918,6 +981,8 @@ SUBROUTINE SD_CalcOutput( t, u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg )
       real(R8Ki), dimension(3,3)                   :: Rb2g         ! Rotation matrix body 2 global coordinates
       INTEGER(IntKi)                               :: ErrStat2     ! Error status of the operation (occurs after initial error)
       CHARACTER(ErrMsgLen)                         :: ErrMsg2      ! Error message if ErrStat2 /= ErrID_None
+      INTEGER(IntKi)                                :: iBuckUMax    ! Index (in the buckling table) of the member with the largest U
+      REAL(R8Ki)                                    :: BuckUMax     ! max_m U_m, see SD_BuckCalc
 
       ! Initialize ErrStat
       ErrStat = ErrID_None
@@ -925,6 +990,12 @@ SUBROUTINE SD_CalcOutput( t, u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg )
 
       call SD_SolveEOM( t, u, p, x, xd, z, OtherState, m, ErrStat2, ErrMsg2 ); if(Failed()) return
       call GetUFulls(u, p, x, m, ErrStat2, ErrMsg2);                           if(Failed()) return
+
+      ! --- Per-member buckling utilization (Task 3): updates m%BuckU on every call, independent of
+      ! OutSwtch, from the U_full_elast just computed above. Task 4 adds the warn/stop latch on top.
+      IF (p%BuckModel > 0) THEN
+         CALL SD_BuckCalc(p, m, ErrStat2, ErrMsg2); if(Failed()) return
+      END IF
 
       ! --- Convert inputs to FEM DOFs and convenient 6-vector storage
       ! Compute the roll, pitch, and yaw angles given the input direction cosine matrix
@@ -1078,6 +1149,28 @@ SUBROUTINE SD_CalcOutput( t, u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg )
                m%SDWrOutput(I) = y%WriteOutput(I)
             END IF
          END DO
+
+         ! --- Buckling WriteOutput channels (Task 3): BuckUMax, BuckUMem, M<alpha>BuckU, appended
+         ! after the base + OutAll columns above. Written directly from m%BuckU, NOT through
+         ! m%AllOuts (SDOut_MapOutputs clears it, SubDyn_Output.f90:373).
+         IF (p%NumBuckOuts > 0) THEN
+            iBuckUMax = MAXLOC(m%BuckU, DIM=1)
+            BuckUMax  = m%BuckU(iBuckUMax)
+            y%WriteOutput(p%iBuckOut0+1) = real(BuckUMax, ReKi)                 ! BuckUMax
+            IF (BuckUMax > 0.0_R8Ki) THEN
+               y%WriteOutput(p%iBuckOut0+2) = real(p%BuckMemID(iBuckUMax), ReKi) ! BuckUMem
+            ELSE
+               y%WriteOutput(p%iBuckOut0+2) = 0.0_ReKi
+            END IF
+            DO I = 1, p%NMOutputs
+               y%WriteOutput(p%iBuckOut0+2+I) = real(m%BuckU(p%BuckOutMem(I)), ReKi) ! M<I>BuckU
+            END DO
+            ! NOTE (Task 4 TODO): the perturbation guard on this SDWrOutput copy belongs here.
+            IF ( p%OutSwtch == 1 .OR. p%OutSwtch == 3 ) THEN
+               m%SDWrOutput(p%iBuckOut0+1:p%iBuckOut0+p%NumBuckOuts) = y%WriteOutput(p%iBuckOut0+1:p%iBuckOut0+p%NumBuckOuts)
+            END IF
+         END IF
+
          m%LastOutTime   = t
       ENDIF
 
@@ -3257,6 +3350,7 @@ SUBROUTINE AllocMiscVars(p, Misc, ErrStat, ErrMsg)
    ! local variables
    INTEGER(IntKi)                            :: ErrStat2
    CHARACTER(ErrMsgLen)                      :: ErrMsg2
+   INTEGER(IntKi)                            :: nBuckScratch
    ! initialize error handling:
    ErrStat = ErrID_None
    ErrMsg  = ""
@@ -3290,6 +3384,16 @@ SUBROUTINE AllocMiscVars(p, Misc, ErrStat, ErrMsg)
    CALL AllocAry( Misc%Fext_red,     p%nDOF_red , 'm%Fext_red',    ErrStat2, ErrMsg2 );CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, 'AllocMiscVars')
    CALL AllocAry( Misc%FG,           p%nDOF     , 'm%FG      ',    ErrStat2, ErrMsg2 );CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, 'AllocMiscVars')
    CALL AllocAry( Misc%F_TP,         p%nDOFL_TP , 'm%F_TP'    ,    ErrStat2, ErrMsg2 );CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, 'AllocMiscVars')
+
+   ! --- Per-member buckling utilization (Task 3): allocated only when the buckling check is on
+   ! (p%NBuckMem = 0 otherwise, matching the default-off "no new allocations" rule of SD_BuckInit).
+   ! Misc%BuckN is scratch for SD_BuckCalc's element axial forces, sized once to the largest member
+   ! in the buckling table so SD_BuckCalc never allocates per-call.
+   IF (p%NBuckMem > 0) THEN
+      CALL AllocAry( Misc%BuckU, p%NBuckMem, 'm%BuckU', ErrStat2, ErrMsg2 ); CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, 'AllocMiscVars')
+      nBuckScratch = MAXVAL(p%BuckElemN - p%BuckElem1 + 1_IntKi)
+      CALL AllocAry( Misc%BuckN, nBuckScratch, 'm%BuckN', ErrStat2, ErrMsg2 ); CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, 'AllocMiscVars')
+   END IF
 
    IF (p%IntMethod .EQ. 4) THEN
       CALL AllocAry( Misc%AM2Jac, 2*(p%nDOFRB+p%nDOFM), 2*(p%nDOFRB+p%nDOFM),'AM2Jac',ErrStat2, ErrMsg2); CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, 'AllocMiscVars')

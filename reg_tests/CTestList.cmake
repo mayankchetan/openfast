@@ -517,6 +517,7 @@ hd_regression("hd_HMember_SurgeHeave"                       "hydrodyn;offshore")
 py_hd_regression("py_hd_5MW_OC4Semi_WSt_WavesWN"            "hydrodyn;offshore;python")
 
 # SubDyn regression tests
+sd_regression("SD_BuckEulerColumn"                            "subdyn;offshore")
 sd_regression("SD_Cable_5Joints"                              "subdyn;offshore")
 sd_regression("SD_PendulumDamp"                               "subdyn;offshore")
 sd_regression("SD_Rigid"                                      "subdyn;offshore")

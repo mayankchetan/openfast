@@ -71,24 +71,34 @@ SUBROUTINE SDOut_Init( Init, y,  p, misc, InitOut, WtrDpth, ErrStat, ErrMsg )
 
    p%OutAllDims=6*p%NMembers*2    !size of AllOut Member Joint forces
 
+   ! --- Per-member buckling WriteOutput channels (Task 3): BuckUMax, BuckUMem, M<alpha>BuckU.
+   ! Sized/offset BEFORE SDOut_ChkOutLst (which allocates p%OutParam) so the Buck columns are
+   ! included in every sizing site below them. 0 when BuckModel=0: default-off sizing is unchanged.
+   IF (p%BuckModel > 0) THEN
+      p%NumBuckOuts = 2_IntKi + p%NMOutputs
+   ELSE
+      p%NumBuckOuts = 0_IntKi
+   END IF
+   p%iBuckOut0 = p%NumOuts + p%OutAllInt*p%OutAllDims
+
    ! Check that the variables in OutList are valid
    CALL SDOut_ChkOutLst( Init%SSOutList, p,  ErrStat2, ErrMsg2 ); if(Failed()) return
 
    ! --- Allocation (size 0 if not outputs)
    !IF ( ALLOCATED( p%OutParam ) .AND. p%NumOuts > 0 ) THEN           ! Output has been requested
    ! Allocate SDWrOuput which is used to store a time step's worth of output channels, prior to writing to a file.
-   CALL AllocAry(misc%SDWrOutput       , p%NumOuts + p%OutAllInt*p%OutAllDims, 'SDWrOutupt' , ErrStat2, ErrMsg2) ; if(Failed()) return
+   CALL AllocAry(misc%SDWrOutput       , p%NumOuts + p%OutAllInt*p%OutAllDims + p%NumBuckOuts, 'SDWrOutupt' , ErrStat2, ErrMsg2) ; if(Failed()) return
    ! Allocate WriteOuput
-   CALL AllocAry(y%WriteOutput         , p%NumOuts + p%OutAllInt*p%OutAllDims, 'WriteOutput', ErrStat2, ErrMsg2); if(Failed()) return
-   allocate(misc%AllOuts(0:MaxOutPts + p%OutAllInt*p%OutAllDims)) ! Need to start at 0...
+   CALL AllocAry(y%WriteOutput         , p%NumOuts + p%OutAllInt*p%OutAllDims + p%NumBuckOuts, 'WriteOutput', ErrStat2, ErrMsg2); if(Failed()) return
+   allocate(misc%AllOuts(0:MaxOutPts + p%OutAllInt*p%OutAllDims)) ! Need to start at 0... (Buck channels are NOT in AllOuts, see SD_CalcOutput)
    ! Header, and Units, copy of data already available in the OutParam data structure ! TODO TODO TODO remove copy
-   CALL AllocAry(InitOut%WriteOutputHdr, p%NumOuts + p%OutAllint*p%OutAllDims, 'WriteOutputHdr', ErrStat2, ErrMsg2); if(Failed()) return
-   CALL AllocAry(InitOut%WriteOutputUnt, p%NumOuts + p%OutAllint*p%OutAllDims, 'WriteOutputUnt', ErrStat2, ErrMsg2); if(Failed()) return
+   CALL AllocAry(InitOut%WriteOutputHdr, p%NumOuts + p%OutAllint*p%OutAllDims + p%NumBuckOuts, 'WriteOutputHdr', ErrStat2, ErrMsg2); if(Failed()) return
+   CALL AllocAry(InitOut%WriteOutputUnt, p%NumOuts + p%OutAllint*p%OutAllDims + p%NumBuckOuts, 'WriteOutputUnt', ErrStat2, ErrMsg2); if(Failed()) return
    misc%SDWrOutput  = 0.0_ReKi
    misc%LastOutTime = 0.0_DbKi
    misc%Decimat     = 0
    y%WriteOutput = 0
-   DO I = 1,p%NumOuts+p%OutAllint*p%OutAllDims
+   DO I = 1,p%NumOuts+p%OutAllint*p%OutAllDims+p%NumBuckOuts
       InitOut%WriteOutputHdr(I) = TRIM( p%OutParam(I)%Name  )
       InitOut%WriteOutputUnt(I) = TRIM( p%OutParam(I)%Units )
    END DO
@@ -717,8 +727,9 @@ SUBROUTINE SDOut_OpenOutput( ProgVer, OutRootName,  p, InitOut, ErrStat, ErrMsg 
    ! Initialize to -1 to indicate that the output file unit is not valid
    p%UnJckF = -1
 
-   ! No outputs requested, so just return
-   if ((.not. allocated(p%OutParam)) .or. (p%NumOuts == 0)) then
+   ! No outputs requested, so just return. Opens even with NumOuts=0 when the buckling check adds
+   ! its own channels (Task 3, Review Focus 2): the file is suppressed only if base+OutAll+Buck is 0.
+   if ((.not. allocated(p%OutParam)) .or. (p%NumOuts+p%OutAllInt*p%OutAllDims+p%NumBuckOuts == 0)) then
       call WrScr('SubDyn: no outputs were requested, so separate output file will not be generated.')
       return
    end if
@@ -740,11 +751,11 @@ SUBROUTINE SDOut_OpenOutput( ProgVer, OutRootName,  p, InitOut, ErrStat, ErrMsg 
    write(p%UnJckF, '(//)') ! add 3 lines to make file format consistant with FAST v8 (headers on line 7; units on line 8) [this allows easier post-processing]
 
    ! Write the names of the output parameters:
-   Frmt = '(A8,'//TRIM(Int2LStr(p%NumOuts+p%OutAllInt*p%OutAllDims))//'(:,A,'//TRIM( p%OutSFmt )//'))'
-   write(p%UnJckF,Frmt, IOSTAT=ErrStat2)  TRIM( 'Time' ), ( p%Delim, TRIM( InitOut%WriteOutputHdr(I) ), I=1,p%NumOuts+p%OutAllInt*p%OutAllDims )
+   Frmt = '(A8,'//TRIM(Int2LStr(p%NumOuts+p%OutAllInt*p%OutAllDims+p%NumBuckOuts))//'(:,A,'//TRIM( p%OutSFmt )//'))'
+   write(p%UnJckF,Frmt, IOSTAT=ErrStat2)  TRIM( 'Time' ), ( p%Delim, TRIM( InitOut%WriteOutputHdr(I) ), I=1,p%NumOuts+p%OutAllInt*p%OutAllDims+p%NumBuckOuts )
 
    ! Write the units of the output parameters:
-   write(p%UnJckF,Frmt, IOSTAT=ErrStat2)  TRIM( 's'), ( p%Delim, TRIM( InitOut%WriteOutputUnt(I) ), I=1,p%NumOuts+p%OutAllInt*p%OutAllDims )
+   write(p%UnJckF,Frmt, IOSTAT=ErrStat2)  TRIM( 's'), ( p%Delim, TRIM( InitOut%WriteOutputUnt(I) ), I=1,p%NumOuts+p%OutAllInt*p%OutAllDims+p%NumBuckOuts )
 END SUBROUTINE SDOut_OpenOutput
 
 !====================================================================================================
@@ -788,9 +799,9 @@ SUBROUTINE SDOut_WriteOutputNames( UnJckF, p, ErrStat, ErrMsg )
    ErrStat = ErrID_None
    ErrMsg  = ""
 
-   Frmt = '(A8,'//TRIM(Int2LStr(p%NumOuts+p%OutAllInt*p%OutAllDims))//'(:,A,'//TRIM( p%OutSFmt )//'))'
+   Frmt = '(A8,'//TRIM(Int2LStr(p%NumOuts+p%OutAllInt*p%OutAllDims+p%NumBuckOuts))//'(:,A,'//TRIM( p%OutSFmt )//'))'
 
-   WRITE(UnJckF,Frmt)  TRIM( p%OutParam(0)%Name ), ( p%Delim, TRIM( p%OutParam(I)%Name ), I=1,p%NumOuts+p%OutAllInt*p%OutAllDims )
+   WRITE(UnJckF,Frmt)  TRIM( p%OutParam(0)%Name ), ( p%Delim, TRIM( p%OutParam(I)%Name ), I=1,p%NumOuts+p%OutAllInt*p%OutAllDims+p%NumBuckOuts )
 
 END SUBROUTINE SDOut_WriteOutputNames
 
@@ -806,9 +817,9 @@ SUBROUTINE SDOut_WriteOutputUnits( UnJckF, p, ErrStat, ErrMsg )
    ErrStat = ErrID_None
    ErrMsg  = ""
 
-   Frmt = '(A8,'//TRIM(Int2LStr(p%NumOuts+p%OutAllInt*p%OutAllDims))//'(:,A,'//TRIM( p%OutSFmt )//'))'
+   Frmt = '(A8,'//TRIM(Int2LStr(p%NumOuts+p%OutAllInt*p%OutAllDims+p%NumBuckOuts))//'(:,A,'//TRIM( p%OutSFmt )//'))'
 
-   WRITE(UnJckF,Frmt)  TRIM( p%OutParam(0)%Units ), ( p%Delim, TRIM( p%OutParam(I)%Units ), I=1,p%NumOuts+p%OutAllInt*p%OutAllDims )
+   WRITE(UnJckF,Frmt)  TRIM( p%OutParam(0)%Units ), ( p%Delim, TRIM( p%OutParam(I)%Units ), I=1,p%NumOuts+p%OutAllInt*p%OutAllDims+p%NumBuckOuts )
 
 END SUBROUTINE SDOut_WriteOutputUnits
 
@@ -834,9 +845,9 @@ SUBROUTINE SDOut_WriteOutputs( UnJckF, Time, SDWrOutput, p, ErrStat, ErrMsg )
    if (p%UnJckF == -1) return
 
    ! Write the output parameters to the file
-   Frmt = '(F10.4,'//TRIM(Int2LStr(p%NumOuts+p%OutAllInt*p%OutAllDims))//'(:,A,'//TRIM( p%OutFmt )//'))'
+   Frmt = '(F10.4,'//TRIM(Int2LStr(p%NumOuts+p%OutAllInt*p%OutAllDims+p%NumBuckOuts))//'(:,A,'//TRIM( p%OutFmt )//'))'
 
-   WRITE(UnJckF,Frmt)  Time, ( p%Delim, SDWrOutput(I), I=1,p%NumOuts+p%OutAllInt*p%OutAllDims )
+   WRITE(UnJckF,Frmt)  Time, ( p%Delim, SDWrOutput(I), I=1,p%NumOuts+p%OutAllInt*p%OutAllDims+p%NumBuckOuts )
 
 END SUBROUTINE SDOut_WriteOutputs
 
@@ -912,7 +923,7 @@ SUBROUTINE SDOut_ChkOutLst( OutList, p, ErrStat, ErrMsg )
    !-------------------------------------------------------------------------------------------------
    ! ALLOCATE the OutParam array
    !-------------------------------------------------------------------------------------------------
-   ALLOCATE ( p%OutParam(1:p%NumOuts+p%OutAllInt*p%OutAllDims) , STAT=ErrStat )
+   ALLOCATE ( p%OutParam(1:p%NumOuts+p%OutAllInt*p%OutAllDims+p%NumBuckOuts) , STAT=ErrStat )
    IF ( ErrStat /= 0 )  THEN
       ErrMsg  = ' Error allocating memory for the OutParam array.'
       ErrStat = ErrID_Fatal
@@ -1004,6 +1015,23 @@ SUBROUTINE SDOut_ChkOutLst( OutList, p, ErrStat, ErrMsg )
        p%OutParam(p%NumOuts+1:p%NumOuts+p%OutAllDims)%SignM = 1
        p%OutParam(p%NumOuts+1:p%NumOuts+p%OutAllDims)%Indx= MaxOutPts+(/(J, J=1, p%OutAllDims)/)
    ENDIF
+
+   ! --- Buckling WriteOutput channels (Task 3): BuckUMax, BuckUMem, M<alpha>BuckU, appended after
+   ! the OutAll block above. Only Name/Units are used: SD_CalcOutput writes these channels directly
+   ! from m%BuckU into y%WriteOutput(p%iBuckOut0+1:p%iBuckOut0+p%NumBuckOuts), bypassing m%AllOuts, so
+   ! Indx/SignM are set to the harmless "invalid channel" convention and never read for this range.
+   IF (p%NumBuckOuts > 0) THEN
+      p%OutParam(p%iBuckOut0+1)%Name  = 'BuckUMax'
+      p%OutParam(p%iBuckOut0+1)%Units = '(-)'
+      p%OutParam(p%iBuckOut0+2)%Name  = 'BuckUMem'
+      p%OutParam(p%iBuckOut0+2)%Units = '(-)'
+      DO I = 1, p%NMOutputs
+         p%OutParam(p%iBuckOut0+2+I)%Name  = 'M'//TRIM(Int2Lstr(I))//'BuckU'
+         p%OutParam(p%iBuckOut0+2+I)%Units = '(-)'
+      END DO
+      p%OutParam(p%iBuckOut0+1:p%iBuckOut0+p%NumBuckOuts)%SignM = 0
+      p%OutParam(p%iBuckOut0+1:p%iBuckOut0+p%NumBuckOuts)%Indx  = 0
+   END IF
 
 END SUBROUTINE SDOut_ChkOutLst
 !====================================================================================================
