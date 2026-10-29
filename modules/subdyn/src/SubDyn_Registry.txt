@@ -314,6 +314,7 @@ typedef  ^  ParameterType  R8Ki            BuckPcr     {:}  -  -  "Buckling capa
 typedef  ^  ParameterType  IntKi           NumBuckOuts   -  -  -  "Number of appended buckling WriteOutput channels (2+NMOutputs if BuckModel>0, else 0)"
 typedef  ^  ParameterType  IntKi           iBuckOut0     -  -  -  "WriteOutput offset before the buckling channels (NumOuts + OutAllInt*OutAllDims)"
 typedef  ^  ParameterType  IntKi           BuckOutMem  {:}  -  -  "Buckling-table member index (1:NBuckMem) for each requested member output, MOutLst(alpha)%MemberID -> index; 0 if BuckModel=0"
+typedef  ^  ParameterType  Logical         BuckSkipFinalChk  -  -  -  "True if the glue code requested linearization support (InitInput%Linearize): SD_End skips its final buckling warn-only check, because linearization/mode-shape perturbation calls (FAST_Subs.f90 CalcOutputModeShapeVTK) bypass the InPerturb guard and can corrupt m%BuckUAcc with non-accepted states (Task 4)"
 
 # ============================== Inputs ============================================================================================================================================
 typedef  ^  InputType   MeshType    TPMesh        {:}      -   - "Transition piece inputs on a point mesh"
@@ -374,6 +375,11 @@ typedef  ^    MiscVarType    ReKi           Fext_red  {:} -  -     "External loa
 typedef  ^    MiscVarType    R8Ki           FG        {:} -  -     "Gravity force vector (without initial cable force T0) based on the instantaneous platform orientation, not reduced (floating only)"  N
 typedef  ^    MiscVarType    R8Ki           BuckU     {:} -  -     "Per-member buckling utilization U=P/Pcr, updated every SD_CalcOutput call, size p%NBuckMem"  "-"
 typedef  ^    MiscVarType    R8Ki           BuckN     {:} -  -     "Scratch: element axial forces of the member currently being processed by SD_BuckCalc, sized to the largest member in the buckling table (avoids per-call allocation)"  N
+typedef  ^    MiscVarType    Logical        BuckWarned {:} -  -    "Per-member buckling warn latch: true once a member has warned (SD_BuckLatch), size p%NBuckMem"  "-"
+typedef  ^    MiscVarType    R8Ki           BuckUAcc  {:} -  -     "Last accepted per-member buckling utilization (SD_BuckLatch 'evaluate, then store'), size p%NBuckMem"  "-"
+typedef  ^    MiscVarType    Logical        BuckHaveAcc -  .FALSE. -  "True once the first accepted buckling sample has been stored into BuckUAcc (SD_BuckLatch)"  "-"
+typedef  ^    MiscVarType    DbKi           BuckLastT   -  -  -     "Simulation time of the last accepted buckling sample"  "s"
+typedef  ^    MiscVarType    Logical        InPerturb   -  .FALSE. -  "True during a perturbed (Jacobian finite-difference) SD_CalcOutput call: SD_CalcOutput skips the buckling warn/stop latch and the Buck WriteOutput->SDWrOutput copy for this call (Task 4)"  "-"
 # SIM
 typedef  ^    MiscVarType    ReKi           UL_SIM        {:}  -  -  "UL for SIM = PhiL qL0- PhiM qm0, size nL" 
 typedef  ^    MiscVarType    ReKi           UL_0m         {:}  -  -  "Intermediate UL term for SIM = PhiM qm0, size nL" 

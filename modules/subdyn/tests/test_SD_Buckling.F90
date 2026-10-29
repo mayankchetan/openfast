@@ -46,6 +46,8 @@ CONTAINS
                   new_unittest("test_member_u", test_member_u), &
                   new_unittest("test_weak_axis_and_taper", test_weak_axis_and_taper), &
                   new_unittest("test_latch_sequence", test_latch_sequence), &
+                  new_unittest("test_latch_repeated_t", test_latch_repeated_t), &
+                  new_unittest("test_latch_last_call_at_t_wins", test_latch_last_call_at_t_wins), &
                   new_unittest("test_axial_matches_ElemK_Beam", test_axial_matches_ElemK_Beam) &
                   ]
    END SUBROUTINE
@@ -340,6 +342,89 @@ CONTAINS
 
       CALL check(error, totalWarn, 1_IntKi, "exactly one warning across the whole sequence"); IF (ALLOCATED(error)) RETURN
       CALL check(error, everStopped, .TRUE., "the sequence stops exactly once, at call 8"); IF (ALLOCATED(error)) RETURN
+
+   END SUBROUTINE
+
+   !> test_latch_repeated_t (Task 4 fix round 1): the time gate ("evaluate only
+   !! when HaveAcc .AND. t > LastT") lives in the kernel. Repeated non-perturbed
+   !! calls at the SAME t, even with a stored UAcc already >= WarnU/StopU, must
+   !! not warn or stop until t actually advances past LastT -- and once it does,
+   !! it is the LAST such repeated-t call's U that gets evaluated (overwritten
+   !! every non-perturbed call, regardless of the time gate).
+   SUBROUTINE test_latch_repeated_t(error)
+      TYPE(error_type), ALLOCATABLE, INTENT(OUT) :: error
+      REAL(DbKi) :: LastT
+      REAL(R8Ki) :: UAcc(1)
+      LOGICAL    :: HaveAcc, Warned(1)
+      REAL(R8Ki), PARAMETER :: WarnU = 0.8_R8Ki, StopU = 0.95_R8Ki
+      INTEGER(IntKi) :: iWarn(1), nWarn, iStop
+
+      LastT   = -1.0_DbKi
+      UAcc    = -999.0_R8Ki
+      HaveAcc = .FALSE.
+      Warned  = .FALSE.
+
+      ! call 1: (t=0, F, 0.5) -- first accepted sample; establishes LastT=0, no evaluation
+      CALL SD_BuckLatch(0.0_DbKi, .FALSE., [0.5_R8Ki], LastT, UAcc, HaveAcc, WarnU, StopU, Warned, iWarn, nWarn, iStop)
+      CALL check(error, nWarn, 0_IntKi, "call 1: no evaluation before HaveAcc"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, LastT, 0.0_DbKi, "call 1: LastT established"); IF (ALLOCATED(error)) RETURN
+
+      ! call 2: (t=0, F, 0.95) -- repeated t=0 (t == LastT); 0.95 >= WarnU AND >= StopU,
+      ! but t has NOT advanced past LastT -> must NOT warn, must NOT stop.
+      CALL SD_BuckLatch(0.0_DbKi, .FALSE., [0.95_R8Ki], LastT, UAcc, HaveAcc, WarnU, StopU, Warned, iWarn, nWarn, iStop)
+      CALL check(error, nWarn, 0_IntKi, "call 2 (repeated t=0): no warning despite stored UAcc>=WarnU"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, iStop, 0_IntKi, "call 2 (repeated t=0): no stop despite stored UAcc>=StopU"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, LastT, 0.0_DbKi, "call 2 (repeated t=0): LastT not advanced"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, UAcc(1), 0.95_R8Ki, "call 2 (repeated t=0): UAcc still overwritten", thr=0.0_R8Ki, rel=.FALSE.); IF (ALLOCATED(error)) RETURN
+
+      ! call 3: (t=0, F, 0.99) -- another repeat at t=0; still no warn/stop; UAcc overwritten again.
+      CALL SD_BuckLatch(0.0_DbKi, .FALSE., [0.99_R8Ki], LastT, UAcc, HaveAcc, WarnU, StopU, Warned, iWarn, nWarn, iStop)
+      CALL check(error, nWarn, 0_IntKi, "call 3 (repeated t=0): still no warning"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, iStop, 0_IntKi, "call 3 (repeated t=0): still no stop"); IF (ALLOCATED(error)) RETURN
+
+      ! call 4: (t=0.1, F, 0.5) -- t finally advances past LastT=0: evaluates the LAST
+      ! repeated-t=0 sample (0.99, from call 3, not 0.5 from call 1 or 0.95 from call 2)
+      ! -> warns (0.99>=WarnU) AND stops (0.99>=StopU), both delayed until t advanced.
+      CALL SD_BuckLatch(0.1_DbKi, .FALSE., [0.5_R8Ki], LastT, UAcc, HaveAcc, WarnU, StopU, Warned, iWarn, nWarn, iStop)
+      CALL check(error, nWarn, 1_IntKi, "call 4: warning fires once t advances (evaluates UAcc=0.99)"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, iWarn(1), 1_IntKi, "call 4: member 1 warns"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, iStop, 1_IntKi, "call 4: stop fires once t advances (evaluates UAcc=0.99)"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, LastT, 0.1_DbKi, "call 4: LastT now advances"); IF (ALLOCATED(error)) RETURN
+
+   END SUBROUTINE
+
+   !> test_latch_last_call_at_t_wins (Task 4 fix round 1, controller-specified
+   !! case): (t0,F,0.9), (t0,F,0.5), (t1,F,0.5) must give NO warning at all --
+   !! the second call at t0 (0.5) overwrites the first (0.9) before t0 is ever
+   !! evaluated (the first-ever call never evaluates anything, by the
+   !! before-HaveAcc rule), so when t1 finally advances past t0 the kernel
+   !! evaluates the LAST t0 sample (0.5, which is below WarnU), not the first
+   !! (0.9, which would have warned had it survived to be evaluated).
+   SUBROUTINE test_latch_last_call_at_t_wins(error)
+      TYPE(error_type), ALLOCATABLE, INTENT(OUT) :: error
+      REAL(DbKi) :: LastT
+      REAL(R8Ki) :: UAcc(1)
+      LOGICAL    :: HaveAcc, Warned(1)
+      REAL(R8Ki), PARAMETER :: WarnU = 0.8_R8Ki, StopU = 0.0_R8Ki ! StopU<=0: stop check disabled
+      INTEGER(IntKi) :: iWarn(1), nWarn, iStop
+
+      LastT   = -1.0_DbKi
+      UAcc    = -999.0_R8Ki
+      HaveAcc = .FALSE.
+      Warned  = .FALSE.
+
+      ! (t0=0, F, 0.9) -- first-ever call: no evaluation (nothing stored yet to evaluate).
+      CALL SD_BuckLatch(0.0_DbKi, .FALSE., [0.9_R8Ki], LastT, UAcc, HaveAcc, WarnU, StopU, Warned, iWarn, nWarn, iStop)
+      CALL check(error, nWarn, 0_IntKi, "(t0,0.9): first call, no evaluation"); IF (ALLOCATED(error)) RETURN
+
+      ! (t0=0, F, 0.5) -- repeated t0: no evaluation (t not advanced); overwrites UAcc to 0.5.
+      CALL SD_BuckLatch(0.0_DbKi, .FALSE., [0.5_R8Ki], LastT, UAcc, HaveAcc, WarnU, StopU, Warned, iWarn, nWarn, iStop)
+      CALL check(error, nWarn, 0_IntKi, "(t0,0.5): repeated t0, no evaluation"); IF (ALLOCATED(error)) RETURN
+
+      ! (t1=0.1, F, 0.5) -- t advances: evaluates the LAST t0 sample (0.5, not 0.9) -> NO warning.
+      CALL SD_BuckLatch(0.1_DbKi, .FALSE., [0.5_R8Ki], LastT, UAcc, HaveAcc, WarnU, StopU, Warned, iWarn, nWarn, iStop)
+      CALL check(error, nWarn, 0_IntKi, "(t1,0.5): evaluates UAcc=0.5 (the last t0 call), not 0.9 -> no warning"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, ANY(Warned), .FALSE., "no member ever warned in this sequence"); IF (ALLOCATED(error)) RETURN
 
    END SUBROUTINE
 

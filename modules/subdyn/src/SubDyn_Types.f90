@@ -362,6 +362,7 @@ IMPLICIT NONE
     INTEGER(IntKi)  :: NumBuckOuts = 0_IntKi      !< Number of appended buckling WriteOutput channels (2+NMOutputs if BuckModel>0, else 0) [-]
     INTEGER(IntKi)  :: iBuckOut0 = 0_IntKi      !< WriteOutput offset before the buckling channels (NumOuts + OutAllInt*OutAllDims) [-]
     INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: BuckOutMem      !< Buckling-table member index (1:NBuckMem) for each requested member output, MOutLst(alpha)%MemberID -> index; 0 if BuckModel=0 [-]
+    LOGICAL  :: BuckSkipFinalChk = .false.      !< True if the glue code requested linearization support (InitInput%Linearize): SD_End skips its final buckling warn-only check, because linearization/mode-shape perturbation calls (FAST_Subs.f90 CalcOutputModeShapeVTK) bypass the InPerturb guard and can corrupt m%BuckUAcc with non-accepted states (Task 4) [-]
   END TYPE SD_ParameterType
 ! =======================
 ! =========  SD_InputType  =======
@@ -426,6 +427,11 @@ IMPLICIT NONE
     REAL(R8Ki) , DIMENSION(:), ALLOCATABLE  :: FG      !< Gravity force vector (without initial cable force T0) based on the instantaneous platform orientation, not reduced (floating only) [N]
     REAL(R8Ki) , DIMENSION(:), ALLOCATABLE  :: BuckU      !< Per-member buckling utilization U=P/Pcr, updated every SD_CalcOutput call, size p%NBuckMem [-]
     REAL(R8Ki) , DIMENSION(:), ALLOCATABLE  :: BuckN      !< Scratch: element axial forces of the member currently being processed by SD_BuckCalc, sized to the largest member in the buckling table (avoids per-call allocation) [N]
+    LOGICAL , DIMENSION(:), ALLOCATABLE  :: BuckWarned      !< Per-member buckling warn latch: true once a member has warned (SD_BuckLatch), size p%NBuckMem [-]
+    REAL(R8Ki) , DIMENSION(:), ALLOCATABLE  :: BuckUAcc      !< Last accepted per-member buckling utilization (SD_BuckLatch 'evaluate, then store'), size p%NBuckMem [-]
+    LOGICAL  :: BuckHaveAcc = .FALSE.      !< True once the first accepted buckling sample has been stored into BuckUAcc (SD_BuckLatch) [-]
+    REAL(DbKi)  :: BuckLastT = 0.0_R8Ki      !< Simulation time of the last accepted buckling sample [s]
+    LOGICAL  :: InPerturb = .FALSE.      !< True during a perturbed (Jacobian finite-difference) SD_CalcOutput call: SD_CalcOutput skips the buckling warn/stop latch and the Buck WriteOutput->SDWrOutput copy for this call (Task 4) [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: UL_SIM      !< UL for SIM = PhiL qL0- PhiM qm0, size nL [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: UL_0m      !< Intermediate UL term for SIM = PhiM qm0, size nL [-]
   END TYPE SD_MiscVarType
@@ -3262,6 +3268,7 @@ subroutine SD_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
       end if
       DstParamData%BuckOutMem = SrcParamData%BuckOutMem
    end if
+   DstParamData%BuckSkipFinalChk = SrcParamData%BuckSkipFinalChk
 end subroutine
 
 subroutine SD_DestroyParam(ParamData, ErrStat, ErrMsg)
@@ -3754,6 +3761,7 @@ subroutine SD_PackParam(RF, Indata)
    call RegPack(RF, InData%NumBuckOuts)
    call RegPack(RF, InData%iBuckOut0)
    call RegPackAlloc(RF, InData%BuckOutMem)
+   call RegPack(RF, InData%BuckSkipFinalChk)
    if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
@@ -3983,6 +3991,7 @@ subroutine SD_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%NumBuckOuts); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%iBuckOut0); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BuckOutMem); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%BuckSkipFinalChk); if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
 subroutine SD_CopyInput(SrcInputData, DstInputData, CtrlCode, ErrStat, ErrMsg)
@@ -4712,6 +4721,33 @@ subroutine SD_CopyMisc(SrcMiscData, DstMiscData, CtrlCode, ErrStat, ErrMsg)
       end if
       DstMiscData%BuckN = SrcMiscData%BuckN
    end if
+   if (allocated(SrcMiscData%BuckWarned)) then
+      LB(1:1) = lbound(SrcMiscData%BuckWarned)
+      UB(1:1) = ubound(SrcMiscData%BuckWarned)
+      if (.not. allocated(DstMiscData%BuckWarned)) then
+         allocate(DstMiscData%BuckWarned(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstMiscData%BuckWarned.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstMiscData%BuckWarned = SrcMiscData%BuckWarned
+   end if
+   if (allocated(SrcMiscData%BuckUAcc)) then
+      LB(1:1) = lbound(SrcMiscData%BuckUAcc)
+      UB(1:1) = ubound(SrcMiscData%BuckUAcc)
+      if (.not. allocated(DstMiscData%BuckUAcc)) then
+         allocate(DstMiscData%BuckUAcc(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstMiscData%BuckUAcc.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstMiscData%BuckUAcc = SrcMiscData%BuckUAcc
+   end if
+   DstMiscData%BuckHaveAcc = SrcMiscData%BuckHaveAcc
+   DstMiscData%BuckLastT = SrcMiscData%BuckLastT
+   DstMiscData%InPerturb = SrcMiscData%InPerturb
    if (allocated(SrcMiscData%UL_SIM)) then
       LB(1:1) = lbound(SrcMiscData%UL_SIM)
       UB(1:1) = ubound(SrcMiscData%UL_SIM)
@@ -4868,6 +4904,12 @@ subroutine SD_DestroyMisc(MiscData, ErrStat, ErrMsg)
    if (allocated(MiscData%BuckN)) then
       deallocate(MiscData%BuckN)
    end if
+   if (allocated(MiscData%BuckWarned)) then
+      deallocate(MiscData%BuckWarned)
+   end if
+   if (allocated(MiscData%BuckUAcc)) then
+      deallocate(MiscData%BuckUAcc)
+   end if
    if (allocated(MiscData%UL_SIM)) then
       deallocate(MiscData%UL_SIM)
    end if
@@ -4925,6 +4967,11 @@ subroutine SD_PackMisc(RF, Indata)
    call RegPackAlloc(RF, InData%FG)
    call RegPackAlloc(RF, InData%BuckU)
    call RegPackAlloc(RF, InData%BuckN)
+   call RegPackAlloc(RF, InData%BuckWarned)
+   call RegPackAlloc(RF, InData%BuckUAcc)
+   call RegPack(RF, InData%BuckHaveAcc)
+   call RegPack(RF, InData%BuckLastT)
+   call RegPack(RF, InData%InPerturb)
    call RegPackAlloc(RF, InData%UL_SIM)
    call RegPackAlloc(RF, InData%UL_0m)
    if (RegCheckErr(RF, RoutineName)) return
@@ -4982,6 +5029,11 @@ subroutine SD_UnPackMisc(RF, OutData)
    call RegUnpackAlloc(RF, OutData%FG); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BuckU); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BuckN); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%BuckWarned); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%BuckUAcc); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%BuckHaveAcc); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%BuckLastT); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%InPerturb); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%UL_SIM); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%UL_0m); if (RegCheckErr(RF, RoutineName)) return
 end subroutine

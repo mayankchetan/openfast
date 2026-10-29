@@ -145,7 +145,8 @@ CONTAINS
 
    !> Pure state update for the per-member buckling warn/stop latch.
    !!
-   !! Semantics (fixed by the task-1b brief's `test_latch_sequence`):
+   !! Semantics (fixed by the task-1b brief's `test_latch_sequence`, extended by
+   !! Task 4 fix round 1's repeated-t cases):
    !!  - `HaveAcc` is false until the first accepted sample has been stored
    !!    into `UAcc`/`LastT`; nothing is evaluated against uninitialized
    !!    latch state before that first store (so no warning can fire from
@@ -155,14 +156,25 @@ CONTAINS
    !!    call) is a pure no-op: `U` is NOT accepted into `UAcc`/`LastT`, and
    !!    no warning or stop is evaluated or reported for it. `Warned` is
    !!    likewise untouched.
-   !!  - Otherwise (an accepted, non-perturbed call) the routine evaluates
-   !!    the PREVIOUSLY stored `UAcc` (the last accepted sample, from the
-   !!    call before this one) against `WarnU`/`StopU` FIRST, and only THEN
-   !!    overwrites `UAcc`/`LastT` with the new sample `U`/`t` ("evaluate,
-   !!    then store"). This means a warning/stop reported on a given call
-   !!    reflects the utilization accepted on the call before it, one step
-   !!    delayed by design -- it is the latch looking at the last converged
-   !!    state before absorbing the newest one.
+   !!  - Otherwise (an accepted, non-perturbed call), the time gate is the
+   !!    single source of truth for "is this a new accepted sample": the
+   !!    PREVIOUSLY stored `UAcc` is evaluated against `WarnU`/`StopU` ONLY
+   !!    IF `HaveAcc .AND. t > LastT` -- i.e. only once simulation time has
+   !!    actually advanced past the last accepted sample's time. `LastT` is
+   !!    likewise only advanced to `t` when that same condition holds. This
+   !!    means a warning/stop reported on a given call reflects the
+   !!    utilization accepted on the call before it, one step delayed by
+   !!    design -- it is the latch looking at the last converged state
+   !!    before absorbing the newest one -- AND that a repeated call at the
+   !!    SAME `t` (e.g. a linearization OP re-evaluation right after the
+   !!    real accepted call at that `t`) can neither trigger a warning/stop
+   !!    nor advance `LastT`.
+   !!  - `UAcc`/`HaveAcc` are instead updated on EVERY non-perturbed call,
+   !!    regardless of the time gate: the newest `U` always overwrites
+   !!    `UAcc`. So when several non-perturbed calls land at the same `t`
+   !!    (before `t` advances), the LAST one of them is what eventually gets
+   !!    evaluated once `t` does advance -- "the last call at a given t
+   !!    wins", not the first.
    !!  - A member warns at most once: once `Warned(i)` is set it is never
    !!    evaluated for a new warning again. `iWarn(1:nWarn)` lists the
    !!    member indices that become newly warned on this call (0 if none).
@@ -194,22 +206,34 @@ CONTAINS
       IF (InPerturb) RETURN ! pure no-op: no evaluation, no state change
 
       IF (HaveAcc) THEN
-         ! Evaluate the previously-accepted sample (not yet overwritten) against the thresholds.
-         DO iMem = 1, SIZE(UAcc)
-            IF ((.NOT. Warned(iMem)) .AND. (UAcc(iMem) >= WarnU)) THEN
-               Warned(iMem)   = .TRUE.
-               nWarn          = nWarn + 1
-               iWarn(nWarn)   = iMem
-            END IF
-            IF ((iStop == 0) .AND. (StopU > 0.0_R8Ki) .AND. (UAcc(iMem) >= StopU)) THEN
-               iStop = iMem
-            END IF
-         END DO
+         IF (t > LastT) THEN
+            ! Time has advanced past the last accepted sample: evaluate the
+            ! previously-accepted sample (not yet overwritten) against the
+            ! thresholds, then advance LastT.
+            DO iMem = 1, SIZE(UAcc)
+               IF ((.NOT. Warned(iMem)) .AND. (UAcc(iMem) >= WarnU)) THEN
+                  Warned(iMem)   = .TRUE.
+                  nWarn          = nWarn + 1
+                  iWarn(nWarn)   = iMem
+               END IF
+               IF ((iStop == 0) .AND. (StopU > 0.0_R8Ki) .AND. (UAcc(iMem) >= StopU)) THEN
+                  iStop = iMem
+               END IF
+            END DO
+            LastT = t
+         END IF
+         ! t <= LastT (a repeated/non-advancing call at an already-accepted time):
+         ! no evaluation, no LastT update -- but UAcc is still overwritten below,
+         ! so the LAST call at this t is what a later, truly-advancing call sees.
+      ELSE
+         ! First-ever accepted sample: nothing to evaluate yet, but LastT must be
+         ! established now so the NEXT call's "t > LastT" comparison is meaningful.
+         LastT = t
       END IF
 
-      ! Accept and store the new sample for the next evaluation.
+      ! Accept and store the new sample for the next evaluation (every
+      ! non-perturbed call, independent of the time gate above).
       UAcc    = U
-      LastT   = t
       HaveAcc = .TRUE.
 
    END SUBROUTINE SD_BuckLatch

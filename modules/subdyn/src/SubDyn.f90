@@ -29,7 +29,7 @@ Module SubDyn
    USE SubDyn_Tests, only: SD_Tests
    USE SD_FEM
    USE FEM, only: FINDLOCI
-   USE SD_Buckling, only: SD_BuckEIMin, SD_BuckCapacity, SD_BuckAxialForce, SD_BuckMemberU
+   USE SD_Buckling, only: SD_BuckEIMin, SD_BuckCapacity, SD_BuckAxialForce, SD_BuckMemberU, SD_BuckLatch
 
    IMPLICIT NONE
 
@@ -487,6 +487,14 @@ SUBROUTINE SD_Init( InitInput, u, p, x, xd, z, OtherState, y, m, Interval, InitO
 
    ! Flag from glue code: if SoilDyn is returning nonlinear loads
    p%SlDNonLinear = InitInput%SlDNonLinear
+
+   ! Flag from glue code: if linearization support was requested. Linearization/mode-shape
+   ! visualization perturbation calls to SD_CalcOutput can bypass the m%InPerturb guard (the
+   ! mode-shape-VTK path calls SD_CalcOutput directly through FAST_CalcOutputsAndSolveForInputs,
+   ! not through SD_JacobianP*; see FAST_Subs.f90 CalcOutputModeShapeVTK), so SD_End's final
+   ! buckling check (Task 4) is skipped whenever this flag is set, to avoid a spurious warning
+   ! from a corrupted m%BuckUAcc.
+   p%BuckSkipFinalChk = InitInput%Linearize
 
    ! Determine if we need to perform output file handling
    IF ( p%OutSwtch == 1 .OR. p%OutSwtch == 3 ) THEN
@@ -983,6 +991,12 @@ SUBROUTINE SD_CalcOutput( t, u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg )
       CHARACTER(ErrMsgLen)                         :: ErrMsg2      ! Error message if ErrStat2 /= ErrID_None
       INTEGER(IntKi)                                :: iBuckUMax    ! Index (in the buckling table) of the member with the largest U
       REAL(R8Ki)                                    :: BuckUMax     ! max_m U_m, see SD_BuckCalc
+      ! Task 4: warn/stop latch locals
+      INTEGER(IntKi)                                :: iBuckWarn(p%NBuckMem) ! Newly-warned member indices this call, iBuckWarn(1:nBuckWarn) valid
+      INTEGER(IntKi)                                :: nBuckWarn             ! Number of newly-warned members this call
+      INTEGER(IntKi)                                :: iBuckStop             ! First member index with UAcc >= BuckStopU this call; 0 if none
+      REAL(R8Ki)                                    :: BuckUAccPrev(p%NBuckMem) ! Snapshot of m%BuckUAcc BEFORE SD_BuckLatch overwrites it, for the warning/stop message (the latch evaluates the PREVIOUSLY accepted sample, one step late)
+      REAL(DbKi)                                    :: BuckTAccPrev             ! Snapshot of m%BuckLastT BEFORE the call: the time of the accepted sample the warning/stop message reports, not this call's t
 
       ! Initialize ErrStat
       ErrStat = ErrID_None
@@ -995,6 +1009,34 @@ SUBROUTINE SD_CalcOutput( t, u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg )
       ! OutSwtch, from the U_full_elast just computed above. Task 4 adds the warn/stop latch on top.
       IF (p%BuckModel > 0) THEN
          CALL SD_BuckCalc(p, m, ErrStat2, ErrMsg2); if(Failed()) return
+
+         ! --- Task 4: per-member warn/stop latch (SD_BuckLatch is the single implementation of the
+         ! rule, INCLUDING the "evaluate only when HaveAcc .AND. t > LastT" time gate -- SubDyn.f90
+         ! must not re-implement it, just call the kernel unconditionally; see SD_Buckling.f90's
+         ! header for the exact semantics). m%InPerturb (set by SD_JacobianPInput/PContState for the
+         ! duration of a perturbed finite-difference call) makes this call a pure no-op: no
+         ! warning/stop is evaluated or reported, and m%BuckUAcc/m%BuckLastT/m%BuckWarned are not
+         ! touched. Snapshot m%BuckUAcc/m%BuckLastT BEFORE the call: SD_BuckLatch evaluates the
+         ! PREVIOUSLY accepted sample (and its time) against the thresholds and THEN overwrites both
+         ! with this call's m%BuckU/t, so the warning/stop message -- which reports the accepted
+         ! sample that triggered it, not this call's t -- must use the pre-call values.
+         BuckUAccPrev = m%BuckUAcc
+         BuckTAccPrev = m%BuckLastT
+         CALL SD_BuckLatch(t, m%InPerturb, m%BuckU, m%BuckLastT, m%BuckUAcc, m%BuckHaveAcc, &
+                            real(p%BuckWarnU, R8Ki), real(p%BuckStopU, R8Ki), m%BuckWarned, &
+                            iBuckWarn, nBuckWarn, iBuckStop)
+         DO I = 1, nBuckWarn
+            CALL WrScr('[WARNING] SubDyn: buckling U='//TRIM(Num2LStr(BuckUAccPrev(iBuckWarn(I))))// &
+                        ' member '//TRIM(Num2LStr(p%BuckMemID(iBuckWarn(I))))// &
+                        ' at accepted t='//TRIM(Num2LStr(BuckTAccPrev))//' s')
+         END DO
+         IF (iBuckStop /= 0) THEN
+            CALL SetErrStat(ErrID_Fatal, 'SubDyn: buckling utilization U='//TRIM(Num2LStr(BuckUAccPrev(iBuckStop)))// &
+                             ' member '//TRIM(Num2LStr(p%BuckMemID(iBuckStop)))// &
+                             ' reached BuckStopU='//TRIM(Num2LStr(p%BuckStopU))//' at accepted t='//TRIM(Num2LStr(BuckTAccPrev))//' s', &
+                             ErrStat, ErrMsg, 'SD_CalcOutput')
+            RETURN
+         END IF
       END IF
 
       ! --- Convert inputs to FEM DOFs and convenient 6-vector storage
@@ -1165,8 +1207,12 @@ SUBROUTINE SD_CalcOutput( t, u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg )
             DO I = 1, p%NMOutputs
                y%WriteOutput(p%iBuckOut0+2+I) = real(m%BuckU(p%BuckOutMem(I)), ReKi) ! M<I>BuckU
             END DO
-            ! NOTE (Task 4 TODO): the perturbation guard on this SDWrOutput copy belongs here.
-            IF ( p%OutSwtch == 1 .OR. p%OutSwtch == 3 ) THEN
+            ! Task 4: perturbation guard on this SDWrOutput copy. A perturbed (Jacobian
+            ! finite-difference) call must not leave its Buck values in m%SDWrOutput -- those
+            ! values belong to y (and y_lin, discarded by the Jacobian routine), not to the
+            ! .SD.out buffer. (Unlike the base-channel copy a few lines above, which has no such
+            ! guard -- a pre-existing condition, not fixed here; see the task report.)
+            IF ( (p%OutSwtch == 1 .OR. p%OutSwtch == 3) .AND. (.NOT. m%InPerturb) ) THEN
                m%SDWrOutput(p%iBuckOut0+1:p%iBuckOut0+p%NumBuckOuts) = y%WriteOutput(p%iBuckOut0+1:p%iBuckOut0+p%NumBuckOuts)
             END IF
          END IF
@@ -2122,9 +2168,45 @@ SUBROUTINE SD_End( u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg )
       TYPE(SD_MiscVarType),         INTENT(INOUT)  :: m           !< Misc/optimization variables
       INTEGER(IntKi),               INTENT(  OUT)  :: ErrStat     !< Error status of the operation
       CHARACTER(*),                 INTENT(  OUT)  :: ErrMsg      !< Error message if ErrStat /= ErrID_None
+      ! Task 4: final buckling check locals
+      INTEGER(IntKi)                               :: I_
+      INTEGER(IntKi)                               :: iBuckWarnEnd(p%NBuckMem)
+      INTEGER(IntKi)                               :: nBuckWarnEnd, iBuckStopEnd
+      REAL(R8Ki)                                   :: BuckUFinal(p%NBuckMem) ! Copy of m%BuckUAcc, passed as the (unused) "new sample" so m%BuckUAcc is never aliased to both the IN and INOUT dummy arguments of SD_BuckLatch
+      REAL(DbKi)                                   :: BuckTFinal             ! A synthetic t strictly greater than m%BuckLastT, passed as "t" so the kernel's "t > LastT" gate evaluates the final sample (see below)
+      REAL(DbKi)                                   :: BuckTAccFinal          ! Snapshot of m%BuckLastT BEFORE the call: the accepted time the final-check message reports
       ! Initialize ErrStat
       ErrStat = ErrID_None
       ErrMsg  = ""
+
+      ! --- Task 4: final buckling check, warn only, NEVER fatal (a stop here would abort the
+      ! cleanup path itself, including the case where SD_End is reached via error cleanup after
+      ! an earlier fatal buckling stop). SD_BuckLatch only evaluates when "t > LastT" (Task 4 fix
+      ! round 1: the time gate is now IN the kernel), so a real re-evaluation of the last accepted
+      ! sample requires passing a t strictly greater than m%BuckLastT -- there is no "next" real
+      ! call to do this naturally, so a synthetic t (m%BuckLastT + 1, never written back anywhere
+      ! that matters since m is destroyed right after) is used purely to force that branch; the
+      ! sample being evaluated is still m%BuckUAcc from the last real accepted call, and the
+      ! message reports that call's ACTUAL time (BuckTAccFinal, snapshotted before the call), not
+      ! the synthetic one. Skipped entirely when p%BuckSkipFinalChk (linearization support
+      ! requested): the mode-shape-visualization path calls SD_CalcOutput directly (FAST_Subs.f90
+      ! CalcOutputModeShapeVTK -> FAST_CalcOutputsAndSolveForInputs), bypassing the m%InPerturb
+      ! guard, so m%BuckUAcc can be corrupted with a non-accepted (perturbed) sample by the time
+      ! SD_End runs; the resulting final check would be unreliable.
+      IF ( (p%BuckModel > 0) .AND. (.NOT. p%BuckSkipFinalChk) .AND. m%BuckHaveAcc ) THEN
+         BuckUFinal    = m%BuckUAcc
+         BuckTAccFinal = m%BuckLastT
+         BuckTFinal    = m%BuckLastT + 1.0_DbKi
+         CALL SD_BuckLatch(BuckTFinal, .FALSE., BuckUFinal, m%BuckLastT, m%BuckUAcc, m%BuckHaveAcc, &
+                            real(p%BuckWarnU, R8Ki), real(p%BuckStopU, R8Ki), m%BuckWarned, &
+                            iBuckWarnEnd, nBuckWarnEnd, iBuckStopEnd)
+         DO I_ = 1, nBuckWarnEnd
+            CALL WrScr('[WARNING] SubDyn: buckling U='//TRIM(Num2LStr(m%BuckUAcc(iBuckWarnEnd(I_))))// &
+                        ' member '//TRIM(Num2LStr(p%BuckMemID(iBuckWarnEnd(I_))))// &
+                        ' at accepted t='//TRIM(Num2LStr(BuckTAccFinal))//' s (final check)')
+         END DO
+         ! iBuckStopEnd is intentionally ignored: SD_End never aborts.
+      END IF
 
       ! Determine if we need to close the output file
       IF ( p%OutSwtch == 1 .OR. p%OutSwtch == 3 ) THEN
@@ -2567,6 +2649,12 @@ SUBROUTINE SD_JacobianPInput(Vars, t, u, p, x, xd, z, OtherState, y, m, ErrStat,
    ErrStat = ErrID_None
    ErrMsg  = ''
 
+   ! Task 4: m%InPerturb spans this entire routine (including the OP evaluation just below, not
+   ! only the +/- finite-difference perturbations): SD_CalcOutput skips the buckling warn/stop
+   ! latch and the Buck SDWrOutput copy for every call made from here. Cleared on every exit,
+   ! including the error returns via Failed() below.
+   m%InPerturb = .true.
+
    ! Calculate OP values here
    call SD_CalcOutput(t, u, p, x, xd, z, OtherState, y, m, ErrStat2, ErrMsg2 ); if(Failed()) return
 
@@ -2650,10 +2738,16 @@ SUBROUTINE SD_JacobianPInput(Vars, t, u, p, x, xd, z, OtherState, y, m, ErrStat,
       if (allocated(dZdu)) deallocate(dZdu)
    end if
 
+   ! Task 4: normal (non-error) exit -- clear m%InPerturb set at entry above.
+   m%InPerturb = .false.
+
 contains
    logical function Failed()
       call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
       Failed = ErrStat >= AbortErrLev
+      ! Task 4: error exit via "if(Failed()) return" -- clear m%InPerturb set at entry above,
+      ! on every one of this routine's error-return points.
+      if (Failed) m%InPerturb = .false.
    end function Failed
 END SUBROUTINE SD_JacobianPInput
 !----------------------------------------------------------------------------------------------------------------------------------
@@ -2686,8 +2780,16 @@ SUBROUTINE SD_JacobianPContState(Vars, t, u, p, x, xd, z, OtherState, y, m, ErrS
    ErrStat = ErrID_None
    ErrMsg  = ''
 
+   ! Task 4: m%InPerturb spans this entire routine: SD_CalcOutput skips the buckling warn/stop
+   ! latch and the Buck SDWrOutput copy for every call made from here. Cleared on every exit,
+   ! including this early return and the error returns via Failed() below.
+   m%InPerturb = .true.
+
    ! If no state variables, return
-   if (m%Jac%Nx == 0) return
+   if (m%Jac%Nx == 0) then
+      m%InPerturb = .false.
+      return
+   end if
 
    ! make a copy of the continuous states to perturb NOTE: MESH_NEWCOPY
    call SD_CopyContState(x, m%x_perturb, MESH_UPDATECOPY, ErrStat2, ErrMsg2); if(Failed()) return
@@ -2781,10 +2883,16 @@ SUBROUTINE SD_JacobianPContState(Vars, t, u, p, x, xd, z, OtherState, y, m, ErrS
       if (allocated(dZdx)) deallocate(dZdx)
    end if
 
+   ! Task 4: normal (non-error) exit -- clear m%InPerturb set at entry above.
+   m%InPerturb = .false.
+
 contains
    logical function Failed()
         call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
         Failed =  ErrStat >= AbortErrLev
+        ! Task 4: error exit via "if(Failed()) return" -- clear m%InPerturb set at entry above,
+        ! on every one of this routine's error-return points.
+        if (Failed) m%InPerturb = .false.
    end function Failed
 END SUBROUTINE SD_JacobianPContState
 
@@ -3393,7 +3501,19 @@ SUBROUTINE AllocMiscVars(p, Misc, ErrStat, ErrMsg)
       CALL AllocAry( Misc%BuckU, p%NBuckMem, 'm%BuckU', ErrStat2, ErrMsg2 ); CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, 'AllocMiscVars')
       nBuckScratch = MAXVAL(p%BuckElemN - p%BuckElem1 + 1_IntKi)
       CALL AllocAry( Misc%BuckN, nBuckScratch, 'm%BuckN', ErrStat2, ErrMsg2 ); CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, 'AllocMiscVars')
+
+      ! --- Task 4: warn/stop latch state, sized p%NBuckMem (zero-size, nothing runs, when
+      ! p%NBuckMem = 0, i.e. BuckModel = 0). m%BuckHaveAcc/m%BuckLastT/m%InPerturb default to
+      ! .FALSE./0 via the registry; explicit init here guards against stale re-entry (e.g. a
+      ! second SD_Init on the same misc variable, which does not otherwise happen in practice).
+      CALL AllocAry( Misc%BuckWarned, p%NBuckMem, 'm%BuckWarned', ErrStat2, ErrMsg2 ); CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, 'AllocMiscVars')
+      CALL AllocAry( Misc%BuckUAcc,   p%NBuckMem, 'm%BuckUAcc',   ErrStat2, ErrMsg2 ); CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, 'AllocMiscVars')
+      Misc%BuckWarned  = .FALSE.
+      Misc%BuckUAcc    = 0.0_R8Ki
+      Misc%BuckHaveAcc = .FALSE.
+      Misc%BuckLastT   = 0.0_DbKi
    END IF
+   Misc%InPerturb = .FALSE.
 
    IF (p%IntMethod .EQ. 4) THEN
       CALL AllocAry( Misc%AM2Jac, 2*(p%nDOFRB+p%nDOFM), 2*(p%nDOFRB+p%nDOFM),'AM2Jac',ErrStat2, ErrMsg2); CALL SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, 'AllocMiscVars')

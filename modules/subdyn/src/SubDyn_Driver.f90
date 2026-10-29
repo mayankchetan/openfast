@@ -165,7 +165,10 @@ PROGRAM SubDyn_Driver
    call SD_CopyInput(u(1), u(2), MESH_NEWCOPY, ErrStat2, ErrMsg2 ); call AbortIfFailed()
 
    ! Sanity check for outputs
-   if (p%NumOuts==0) then
+   ! Task 4: p%NumBuckOuts > 0 (BuckModel > 0) also forces the .SD.out file to exist (it is
+   ! appended after NumOuts + OutAll columns, see SubDyn_Output.f90's NumOuts=0 file-suppression
+   ! test), so this stale warning must not fire in that case.
+   if (p%NumOuts==0 .and. p%NumBuckOuts==0) then
       call WrScr('Warning: No output channels were selected in SubDyn. No output file will be created!')
    endif
    if (p%OutSwtch==2) then
