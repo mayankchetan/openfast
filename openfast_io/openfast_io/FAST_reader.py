@@ -2922,6 +2922,15 @@ class InputReader_OpenFAST(object):
             f.seek(file_pos)
         self.fst_vt['SubDyn']['OutCOSM']  = bool_read(f.readline().split()[0])
         self.fst_vt['SubDyn']['OutAll']   = bool_read(f.readline().split()[0])
+        file_pos = f.tell()
+        line = f.readline()
+        if 'BUCKMODEL' in line.upper():
+            self.fst_vt['SubDyn']['BuckModel'] = int_read(line.split()[0])
+            self.fst_vt['SubDyn']['BuckWarnU'] = float_read(f.readline().split()[0])
+            self.fst_vt['SubDyn']['BuckStopU'] = float_read(f.readline().split()[0])
+            self.fst_vt['SubDyn']['BuckK']     = float_read(f.readline().split()[0])
+        else:
+            f.seek(file_pos)
         self.fst_vt['SubDyn']['OutSwtch'] = int_read(f.readline().split()[0])
         self.fst_vt['SubDyn']['TabDelim'] = bool_read(f.readline().split()[0])
         self.fst_vt['SubDyn']['OutDec']   = int_read(f.readline().split()[0])
