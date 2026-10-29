@@ -48,6 +48,7 @@ CONTAINS
                   new_unittest("test_latch_sequence", test_latch_sequence), &
                   new_unittest("test_latch_repeated_t", test_latch_repeated_t), &
                   new_unittest("test_latch_last_call_at_t_wins", test_latch_last_call_at_t_wins), &
+                  new_unittest("test_latch_time_regression", test_latch_time_regression), &
                   new_unittest("test_axial_matches_ElemK_Beam", test_axial_matches_ElemK_Beam) &
                   ]
    END SUBROUTINE
@@ -289,7 +290,9 @@ CONTAINS
       totalWarn = totalWarn + nWarn
       IF (iStop /= 0) everStopped = .TRUE.
 
-      ! call 2: (t=0, F, 0.5) -- evaluates stored UAcc=0.5 -> no warn
+      ! call 2: (t=0, F, 0.5) -- repeated t=0 (t == LastT from call 1): NOT evaluated (the
+      ! time gate is "t > LastT", not ">="), only overwrites UAcc; the assertion below holds
+      ! either way since 0.5 < WarnU.
       CALL SD_BuckLatch(0.0_DbKi, .FALSE., [0.5_R8Ki], LastT, UAcc, HaveAcc, WarnU, StopU, Warned, iWarn, nWarn, iStop)
       CALL check(error, nWarn, 0_IntKi, "call 2: 0.5 < WarnU"); IF (ALLOCATED(error)) RETURN
       CALL check(error, iStop, 0_IntKi, "call 2: no stop"); IF (ALLOCATED(error)) RETURN
@@ -312,7 +315,9 @@ CONTAINS
       totalWarn = totalWarn + nWarn
       IF (iStop /= 0) everStopped = .TRUE.
 
-      ! call 5: (t=0.1, F, 0.85) -- evaluates stored UAcc=0.7 (perturb call did not change it) -> no warn yet
+      ! call 5: (t=0.1, F, 0.85) -- repeated t=0.1 (t == LastT from call 3): NOT evaluated (same
+      ! time-gate reason as call 2); only overwrites UAcc to 0.85 (the perturb call 4 did not
+      ! change it). The assertion below holds either way since the stored UAcc was 0.7 < WarnU.
       CALL SD_BuckLatch(0.1_DbKi, .FALSE., [0.85_R8Ki], LastT, UAcc, HaveAcc, WarnU, StopU, Warned, iWarn, nWarn, iStop)
       CALL check(error, nWarn, 0_IntKi, "call 5: 0.7 < WarnU"); IF (ALLOCATED(error)) RETURN
       totalWarn = totalWarn + nWarn
@@ -425,6 +430,59 @@ CONTAINS
       CALL SD_BuckLatch(0.1_DbKi, .FALSE., [0.5_R8Ki], LastT, UAcc, HaveAcc, WarnU, StopU, Warned, iWarn, nWarn, iStop)
       CALL check(error, nWarn, 0_IntKi, "(t1,0.5): evaluates UAcc=0.5 (the last t0 call), not 0.9 -> no warning"); IF (ALLOCATED(error)) RETURN
       CALL check(error, ANY(Warned), .FALSE., "no member ever warned in this sequence"); IF (ALLOCATED(error)) RETURN
+
+   END SUBROUTINE
+
+   !> test_latch_time_regression (Task 4 fix round 2, R20): a non-perturbed call
+   !! going strictly BACK in time relative to the last accepted sample (e.g. a
+   !! mode-shape-visualization operating point earlier than LastT) must be a
+   !! pure no-op, identical to InPerturb=.TRUE. -- no evaluation, no warn, no
+   !! stop, and UAcc/HaveAcc/LastT/Warned all unchanged. After accepted samples
+   !! at t=0.1 (U=0.5) and t=0.2 (U=0.5, LastT becomes 0.2), a call at t=0.1
+   !! with U above both WarnU and StopU must change nothing. The NEXT truly
+   !! accepted call (t=0.3) must then evaluate the t=0.2 sample normally (as if
+   !! the back-in-time call never happened).
+   SUBROUTINE test_latch_time_regression(error)
+      TYPE(error_type), ALLOCATABLE, INTENT(OUT) :: error
+      REAL(DbKi) :: LastT
+      REAL(R8Ki) :: UAcc(1)
+      LOGICAL    :: HaveAcc, Warned(1)
+      REAL(R8Ki), PARAMETER :: WarnU = 0.8_R8Ki, StopU = 0.9_R8Ki
+      INTEGER(IntKi) :: iWarn(1), nWarn, iStop
+
+      LastT   = -1.0_DbKi
+      UAcc    = -999.0_R8Ki
+      HaveAcc = .FALSE.
+      Warned  = .FALSE.
+
+      ! call 1: (t=0.1, F, 0.5) -- first accepted sample; establishes LastT=0.1, no evaluation.
+      CALL SD_BuckLatch(0.1_DbKi, .FALSE., [0.5_R8Ki], LastT, UAcc, HaveAcc, WarnU, StopU, Warned, iWarn, nWarn, iStop)
+      CALL check(error, LastT, 0.1_DbKi, "call 1: LastT established at 0.1"); IF (ALLOCATED(error)) RETURN
+
+      ! call 2: (t=0.2, F, 0.5) -- t advances past LastT=0.1: evaluates UAcc=0.5 (no warn, 0.5<WarnU)
+      ! and advances LastT to 0.2.
+      CALL SD_BuckLatch(0.2_DbKi, .FALSE., [0.5_R8Ki], LastT, UAcc, HaveAcc, WarnU, StopU, Warned, iWarn, nWarn, iStop)
+      CALL check(error, nWarn, 0_IntKi, "call 2: no warning (stored UAcc=0.5 < WarnU)"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, LastT, 0.2_DbKi, "call 2: LastT advances to 0.2"); IF (ALLOCATED(error)) RETURN
+
+      ! call 3: (t=0.1, F, 0.95) -- goes BACK in time (t=0.1 < LastT=0.2); 0.95 is above BOTH
+      ! WarnU and StopU, but this must be a pure no-op: no warn, no stop, and UAcc/HaveAcc/LastT/
+      ! Warned must all be unchanged (same as an InPerturb=.TRUE. call).
+      CALL SD_BuckLatch(0.1_DbKi, .FALSE., [0.95_R8Ki], LastT, UAcc, HaveAcc, WarnU, StopU, Warned, iWarn, nWarn, iStop)
+      CALL check(error, nWarn, 0_IntKi, "call 3 (back in time): no warning"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, iStop, 0_IntKi, "call 3 (back in time): no stop"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, UAcc(1), 0.5_R8Ki, "call 3 (back in time): UAcc unchanged", thr=0.0_R8Ki, rel=.FALSE.); IF (ALLOCATED(error)) RETURN
+      CALL check(error, HaveAcc, .TRUE., "call 3 (back in time): HaveAcc unchanged"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, LastT, 0.2_DbKi, "call 3 (back in time): LastT unchanged"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, Warned(1), .FALSE., "call 3 (back in time): Warned unchanged"); IF (ALLOCATED(error)) RETURN
+
+      ! call 4: (t=0.3, F, 0.5) -- the next truly accepted call: t=0.3 advances past LastT=0.2,
+      ! so it evaluates the t=0.2 sample (UAcc=0.5, untouched by call 3) normally -> no warning,
+      ! exactly as if call 3 had never happened.
+      CALL SD_BuckLatch(0.3_DbKi, .FALSE., [0.5_R8Ki], LastT, UAcc, HaveAcc, WarnU, StopU, Warned, iWarn, nWarn, iStop)
+      CALL check(error, nWarn, 0_IntKi, "call 4: evaluates the t=0.2 sample (0.5 < WarnU) normally"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, iStop, 0_IntKi, "call 4: no stop"); IF (ALLOCATED(error)) RETURN
+      CALL check(error, LastT, 0.3_DbKi, "call 4: LastT advances to 0.3"); IF (ALLOCATED(error)) RETURN
 
    END SUBROUTINE
 

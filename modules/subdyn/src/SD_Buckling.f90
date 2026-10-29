@@ -156,7 +156,23 @@ CONTAINS
    !!    call) is a pure no-op: `U` is NOT accepted into `UAcc`/`LastT`, and
    !!    no warning or stop is evaluated or reported for it. `Warned` is
    !!    likewise untouched.
-   !!  - Otherwise (an accepted, non-perturbed call), the time gate is the
+   !!  - A non-perturbed call with `HaveAcc .AND. t < LastT` (i.e. it arrives
+   !!    strictly BEFORE the last accepted sample's time) is likewise NOT an
+   !!    accepted sample: it is a pure no-op, identical to `InPerturb` --  no
+   !!    evaluation, no store into `UAcc`, no `LastT`/`Warned` change. This is
+   !!    the fix-round-2 rule (R20): since every accepted call only ever
+   !!    advances or holds `LastT`, this covers every mode-shape operating
+   !!    point earlier than the last accepted time. The one case this does
+   !!    NOT cover is a mode-shape operating point exactly equal to the last
+   !!    accepted time (`t == LastT`): that still falls into the
+   !!    "repeated/non-advancing call" branch below and so can still
+   !!    overwrite the stored `UAcc` (no warning/stop is evaluated or
+   !!    reported from it either way). Callers that must keep `UAcc` pristine
+   !!    at a repeated-t operating point need to guard that case themselves;
+   !!    SD_End's final check is skipped whenever linearization was
+   !!    requested, which is the scenario that produces repeated-t calls.
+   !!  - Otherwise (an accepted, non-perturbed call that has not gone back in
+   !!    time), the time gate is the
    !!    single source of truth for "is this a new accepted sample": the
    !!    PREVIOUSLY stored `UAcc` is evaluated against `WarnU`/`StopU` ONLY
    !!    IF `HaveAcc .AND. t > LastT` -- i.e. only once simulation time has
@@ -204,6 +220,8 @@ CONTAINS
       iWarn  = 0_IntKi
 
       IF (InPerturb) RETURN ! pure no-op: no evaluation, no state change
+
+      IF (HaveAcc .AND. (t < LastT)) RETURN ! non-accepted call going back in time: pure no-op (R20)
 
       IF (HaveAcc) THEN
          IF (t > LastT) THEN

@@ -727,9 +727,13 @@ SUBROUTINE SDOut_OpenOutput( ProgVer, OutRootName,  p, InitOut, ErrStat, ErrMsg 
    ! Initialize to -1 to indicate that the output file unit is not valid
    p%UnJckF = -1
 
-   ! No outputs requested, so just return. Opens even with NumOuts=0 when the buckling check adds
-   ! its own channels (Task 3, Review Focus 2): the file is suppressed only if base+OutAll+Buck is 0.
-   if ((.not. allocated(p%OutParam)) .or. (p%NumOuts+p%OutAllInt*p%OutAllDims+p%NumBuckOuts == 0)) then
+   ! No outputs requested, so just return. This matches the base behavior exactly: the file is
+   ! suppressed whenever NumOuts==0, even with OutAll=True (OutAll columns alone never create the
+   ! file). The buckling check overrides suppression only when it adds its own channels
+   ! (Task 3, Review Focus 2): the file opens iff NumOuts>0 .or. NumBuckOuts>0. When it opens only
+   ! because of Buck columns and OutAll=True, the OutAll columns are still written (header/data
+   ! counts below already include base+OutAll+Buck).
+   if ((.not. allocated(p%OutParam)) .or. (p%NumOuts==0 .and. p%NumBuckOuts==0)) then
       call WrScr('SubDyn: no outputs were requested, so separate output file will not be generated.')
       return
    end if

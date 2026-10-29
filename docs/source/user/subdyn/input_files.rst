@@ -798,9 +798,11 @@ When **BuckModel** is greater than 0, SubDyn requires **BuckWarnU** > 0,
 initialization if any of these checks fail.
 
 The check only applies to members made entirely of beam elements. A member
-that contains a rigid link, a cable, or a spring is excluded from the check;
-SubDyn prints one informational message per excluded member and reports
-:math:`U=0` for it.
+that contains a rigid link, a cable, or a spring is excluded from the check
+and reports :math:`U=0`. If any member in the member-output list
+(**NMOutputs**) is excluded this way, SubDyn prints one combined
+informational message at initialization naming all such members (not one
+message per excluded member).
 
 The following excerpt, from the ``SD_BuckEulerColumn`` regression-test case,
 shows the four buckling-check lines in context with the surrounding

@@ -2931,6 +2931,13 @@ class InputReader_OpenFAST(object):
             self.fst_vt['SubDyn']['BuckK']     = float_read(f.readline().split()[0])
         else:
             f.seek(file_pos)
+            # Legacy deck: no BUCKMODEL block. Remove any Buck* keys left over from a PREVIOUS
+            # read_SubDyn() call on this same reader/fst_vt object (otherwise the writer would
+            # silently emit stale buckling settings for a deck that never asked for them).
+            self.fst_vt['SubDyn'].pop('BuckModel', None)
+            self.fst_vt['SubDyn'].pop('BuckWarnU', None)
+            self.fst_vt['SubDyn'].pop('BuckStopU', None)
+            self.fst_vt['SubDyn'].pop('BuckK', None)
         self.fst_vt['SubDyn']['OutSwtch'] = int_read(f.readline().split()[0])
         self.fst_vt['SubDyn']['TabDelim'] = bool_read(f.readline().split()[0])
         self.fst_vt['SubDyn']['OutDec']   = int_read(f.readline().split()[0])

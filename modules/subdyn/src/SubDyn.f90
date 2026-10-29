@@ -997,6 +997,7 @@ SUBROUTINE SD_CalcOutput( t, u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg )
       INTEGER(IntKi)                                :: iBuckStop             ! First member index with UAcc >= BuckStopU this call; 0 if none
       REAL(R8Ki)                                    :: BuckUAccPrev(p%NBuckMem) ! Snapshot of m%BuckUAcc BEFORE SD_BuckLatch overwrites it, for the warning/stop message (the latch evaluates the PREVIOUSLY accepted sample, one step late)
       REAL(DbKi)                                    :: BuckTAccPrev             ! Snapshot of m%BuckLastT BEFORE the call: the time of the accepted sample the warning/stop message reports, not this call's t
+      LOGICAL                                       :: BuckNonAccepted          ! Task 4 fix round 2 (R20): true for a call SD_BuckLatch treats as a no-op -- InPerturb, OR a non-perturbed call going back in time (HaveAcc .AND. t < BuckLastT). Computed ONCE, from pre-call state, and reused for the Buck SDWrOutput copy guard below so the two guards can never disagree.
 
       ! Initialize ErrStat
       ErrStat = ErrID_None
@@ -1022,6 +1023,7 @@ SUBROUTINE SD_CalcOutput( t, u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg )
          ! sample that triggered it, not this call's t -- must use the pre-call values.
          BuckUAccPrev = m%BuckUAcc
          BuckTAccPrev = m%BuckLastT
+         BuckNonAccepted = m%InPerturb .OR. (m%BuckHaveAcc .AND. (t < BuckTAccPrev))
          CALL SD_BuckLatch(t, m%InPerturb, m%BuckU, m%BuckLastT, m%BuckUAcc, m%BuckHaveAcc, &
                             real(p%BuckWarnU, R8Ki), real(p%BuckStopU, R8Ki), m%BuckWarned, &
                             iBuckWarn, nBuckWarn, iBuckStop)
@@ -1207,12 +1209,16 @@ SUBROUTINE SD_CalcOutput( t, u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg )
             DO I = 1, p%NMOutputs
                y%WriteOutput(p%iBuckOut0+2+I) = real(m%BuckU(p%BuckOutMem(I)), ReKi) ! M<I>BuckU
             END DO
-            ! Task 4: perturbation guard on this SDWrOutput copy. A perturbed (Jacobian
-            ! finite-difference) call must not leave its Buck values in m%SDWrOutput -- those
-            ! values belong to y (and y_lin, discarded by the Jacobian routine), not to the
-            ! .SD.out buffer. (Unlike the base-channel copy a few lines above, which has no such
-            ! guard -- a pre-existing condition, not fixed here; see the task report.)
-            IF ( (p%OutSwtch == 1 .OR. p%OutSwtch == 3) .AND. (.NOT. m%InPerturb) ) THEN
+            ! Task 4 fix round 2 (R20): guard on this SDWrOutput copy using the SAME
+            ! BuckNonAccepted logical SD_BuckLatch's call above was gated by (computed once,
+            ! from pre-call state): a perturbed (Jacobian finite-difference) call, OR a
+            ! non-perturbed call going back in time relative to the last accepted sample (an
+            ! earlier mode-shape-visualization operating point), must not leave its Buck values
+            ! in m%SDWrOutput -- those values belong to y (and y_lin, discarded by the Jacobian
+            ! routine), not to the .SD.out buffer. (Unlike the base-channel copy a few lines
+            ! above, which has no such guard -- a pre-existing condition, out of scope here, see
+            ! R20/the task report.)
+            IF ( (p%OutSwtch == 1 .OR. p%OutSwtch == 3) .AND. (.NOT. BuckNonAccepted) ) THEN
                m%SDWrOutput(p%iBuckOut0+1:p%iBuckOut0+p%NumBuckOuts) = y%WriteOutput(p%iBuckOut0+1:p%iBuckOut0+p%NumBuckOuts)
             END IF
          END IF
@@ -1879,12 +1885,26 @@ CALL ReadLVar(UnIn, SDInputFile, p%OutAll    , 'OutAll' , 'Output all Member For
 p%OutAllInt= 1
 IF ( .NOT. p%OutAll ) p%OutAllInt= 0
 ! --- Reading BuckModel, BuckWarnU, BuckStopU and BuckK (optional, backward compatibility if missing)
-read(UnIn,'(A)',iostat=ErrStat2) Line
+! The sniff line is read with a manual record read (below), NOT the list-directed `READ(UnIn,*)`
+! underlying ReadVar/ReadIVar's ReadNum (NWTC_IO.f90) -- list-directed reads skip blank records
+! automatically when searching for the next token, but a manual `read(UnIn,'(A)')` does not. Loop
+! past any blank (whitespace-only) records here so a blank line between OutAll and OutSwtch (an
+! accepted legacy-deck pattern, since OutSwtch used to be read by ReadIVar) is skipped exactly as
+! the old reader would skip it, instead of being mis-parsed as the OutSwtch value.
+do
+   read(UnIn,'(A)',iostat=ErrStat2) Line
+   ErrMsg2='Error reading BuckModel/OutSwtch line in file:'//trim(SDInputFile)
+   if(Failed()) return
+   if (len_trim(Line) > 0) exit
+end do
 call Conv2UC(Line)  ! to uppercase
 if (index(Line, 'BUCKMODEL')>1) then
    read(Line, *, iostat=ErrStat2) p%BuckModel
    ErrMsg2='Error reading BuckModel in file:'//trim(SDInputFile)
    if(Failed()) return
+   ! Restore the input echo for this line (the T1 deferred minor): ReadVar/ReadIVar normally
+   ! echo every line they consume, but this sniff line is read manually, bypassing that.
+   IF (UnEc > 0) WRITE (UnEc, Ec_IntFrmt) p%BuckModel, 'BuckModel', 'Buckling check {0: off, 1: Euler elastic} (switch)'
 
    CALL ReadVar( UnIn, SDInputFile, p%BuckWarnU, 'BuckWarnU', 'Warn once per member when U = P/Pcr reaches this (-)', ErrStat2, ErrMsg2, UnEc ); if(Failed()) return
    CALL ReadVar( UnIn, SDInputFile, p%BuckStopU, 'BuckStopU', 'Abort the run when U reaches this (0: never) (-)'    , ErrStat2, ErrMsg2, UnEc ); if(Failed()) return
@@ -1900,6 +1920,8 @@ else
    read(Line, *, iostat=ErrStat2) p%OutSwtch
    ErrMsg2='Error reading OutSwtch in file:'//trim(SDInputFile)
    if(Failed()) return
+   ! Restore the input echo for this line (the T1 deferred minor), same as above.
+   IF (UnEc > 0) WRITE (UnEc, Ec_IntFrmt) p%OutSwtch, 'OutSwtch', 'Output to which file variable'
 endif
 IF (Check( ( p%OutSwtch < 1 ) .OR. ( p%OutSwtch > 3) ,'OutSwtch must be >0 and <4')) return
 ! --- Validate buckling-check inputs
@@ -2645,14 +2667,16 @@ SUBROUTINE SD_JacobianPInput(Vars, t, u, p, x, xd, z, OtherState, y, m, ErrStat,
    integer(intKi)                :: ErrStat2
    character(ErrMsgLen)          :: ErrMsg2
    integer(IntKi)                :: i, j, k, col
+   logical                       :: InPerturb_in ! Task 4 fix round 2 (R20): incoming m%InPerturb, saved so every exit RESTORES it instead of unconditionally clearing it -- this routine can itself be called while already inside a perturbed context (nested Jacobian guards), and must not clear that outer guard early
 
    ErrStat = ErrID_None
    ErrMsg  = ''
 
    ! Task 4: m%InPerturb spans this entire routine (including the OP evaluation just below, not
    ! only the +/- finite-difference perturbations): SD_CalcOutput skips the buckling warn/stop
-   ! latch and the Buck SDWrOutput copy for every call made from here. Cleared on every exit,
-   ! including the error returns via Failed() below.
+   ! latch and the Buck SDWrOutput copy for every call made from here. Restored to its INCOMING
+   ! value on every exit, including the error returns via Failed() below.
+   InPerturb_in = m%InPerturb
    m%InPerturb = .true.
 
    ! Calculate OP values here
@@ -2738,16 +2762,16 @@ SUBROUTINE SD_JacobianPInput(Vars, t, u, p, x, xd, z, OtherState, y, m, ErrStat,
       if (allocated(dZdu)) deallocate(dZdu)
    end if
 
-   ! Task 4: normal (non-error) exit -- clear m%InPerturb set at entry above.
-   m%InPerturb = .false.
+   ! Task 4 fix round 2 (R20): normal (non-error) exit -- restore m%InPerturb to its incoming value.
+   m%InPerturb = InPerturb_in
 
 contains
    logical function Failed()
       call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
       Failed = ErrStat >= AbortErrLev
-      ! Task 4: error exit via "if(Failed()) return" -- clear m%InPerturb set at entry above,
-      ! on every one of this routine's error-return points.
-      if (Failed) m%InPerturb = .false.
+      ! Task 4 fix round 2 (R20): error exit via "if(Failed()) return" -- restore m%InPerturb to
+      ! its incoming value, on every one of this routine's error-return points.
+      if (Failed) m%InPerturb = InPerturb_in
    end function Failed
 END SUBROUTINE SD_JacobianPInput
 !----------------------------------------------------------------------------------------------------------------------------------
@@ -2775,19 +2799,21 @@ SUBROUTINE SD_JacobianPContState(Vars, t, u, p, x, xd, z, OtherState, y, m, ErrS
    integer(IntKi)                :: ErrStat2
    character(ErrMsgLen)          :: ErrMsg2
    integer(IntKi)                :: i, j, k, col
+   logical                       :: InPerturb_in ! Task 4 fix round 2 (R20): incoming m%InPerturb, saved so every exit RESTORES it instead of unconditionally clearing it -- this routine can itself be called while already inside a perturbed context (nested Jacobian guards), and must not clear that outer guard early
 
    ! Initialize ErrStat
    ErrStat = ErrID_None
    ErrMsg  = ''
 
    ! Task 4: m%InPerturb spans this entire routine: SD_CalcOutput skips the buckling warn/stop
-   ! latch and the Buck SDWrOutput copy for every call made from here. Cleared on every exit,
-   ! including this early return and the error returns via Failed() below.
+   ! latch and the Buck SDWrOutput copy for every call made from here. Restored to its INCOMING
+   ! value on every exit, including this early return and the error returns via Failed() below.
+   InPerturb_in = m%InPerturb
    m%InPerturb = .true.
 
    ! If no state variables, return
    if (m%Jac%Nx == 0) then
-      m%InPerturb = .false.
+      m%InPerturb = InPerturb_in
       return
    end if
 
@@ -2883,16 +2909,16 @@ SUBROUTINE SD_JacobianPContState(Vars, t, u, p, x, xd, z, OtherState, y, m, ErrS
       if (allocated(dZdx)) deallocate(dZdx)
    end if
 
-   ! Task 4: normal (non-error) exit -- clear m%InPerturb set at entry above.
-   m%InPerturb = .false.
+   ! Task 4 fix round 2 (R20): normal (non-error) exit -- restore m%InPerturb to its incoming value.
+   m%InPerturb = InPerturb_in
 
 contains
    logical function Failed()
         call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
         Failed =  ErrStat >= AbortErrLev
-        ! Task 4: error exit via "if(Failed()) return" -- clear m%InPerturb set at entry above,
-        ! on every one of this routine's error-return points.
-        if (Failed) m%InPerturb = .false.
+        ! Task 4 fix round 2 (R20): error exit via "if(Failed()) return" -- restore m%InPerturb
+        ! to its incoming value, on every one of this routine's error-return points.
+        if (Failed) m%InPerturb = InPerturb_in
    end function Failed
 END SUBROUTINE SD_JacobianPContState
 

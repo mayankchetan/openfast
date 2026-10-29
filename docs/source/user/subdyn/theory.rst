@@ -2505,8 +2505,14 @@ reaches **BuckWarnU**, and can abort the run when :math:`U` reaches
 warning fires one time step after the step that first reached the threshold,
 and the warning message names the accepted time at which the threshold was
 reached, not the current time. A final warn-only check runs at the end of
-the simulation; it is skipped when the run performed a linearization, since
-the last accepted step is not necessarily representative of the run.
+the simulation; it is skipped whenever linearization was requested for the
+run (not only when a linearization step was actually performed), since the
+last accepted step is not necessarily representative of the run. Calls that
+are not accepted samples -- Jacobian finite-difference perturbations, and
+mode-shape-visualization operating points earlier than the last accepted
+simulation time -- do not change the latch state or the native buckling
+output: they neither trigger a warning/stop nor overwrite the stored
+utilization that a later, truly-advancing call would otherwise evaluate.
 
 The check is a screening estimate, not a substitute for a structural
 buckling code check. It does not apply knock-down factors from design
