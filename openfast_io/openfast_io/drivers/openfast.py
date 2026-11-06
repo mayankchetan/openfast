@@ -545,6 +545,8 @@ class OpenFASTDriver:
             f.write('{:<22} {:<11} {:}'.format(fst.get('RhoInf', 1), 'RhoInf', '- Convergence iteration error tolerance\n'))
             f.write('{:<22} {:<11} {:}'.format(fst.get('ConvTol', 1e-5), 'ConvTol', '- Convergence tolerance\n'))
             f.write('{:<22} {:<11} {:}'.format(fst.get('MaxConvIter', 4), 'MaxConvIter', '- Maximum number of convergence iterations\n'))
+            f.write('{!s:<22} {:<11} {:}'.format(fst.get('AutoRelax', True), 'AutoRelax', '- Adaptive under-relaxation for the tight-coupling iterative solver (flag) [default=true]\n'))
+            f.write('{:<22} {:<11} {:}'.format(fst.get('RelaxFactor', 0.3), 'RelaxFactor', '- Constant or initial (if AutoRelax) under-relaxation factor for the tight-coupling iterative solver (-) [>0 and <=1; default=0.7 if AutoRelax=false; default=0.3 if AutoRelax=true]\n'))
             f.write('{:<22} {:<11} {:}'.format(fst.get('DT_UJac', 'default'), 'DT_UJac', '- Time between Jacobian calls\n'))
             f.write('{:<22} {:<11} {:}'.format(fst.get('UJacSclFact', 1e6), 'UJacSclFact', '- Scaling factor for Jacobians\n'))
 
@@ -651,6 +653,8 @@ class OpenFASTDriver:
         fst['RhoInf'] = float_read(f.readline().split()[0])
         fst['ConvTol'] = float_read(f.readline().split()[0])
         fst['MaxConvIter'] = int(f.readline().split()[0])
+        fst['AutoRelax'] = bool_read(f.readline().split()[0])
+        fst['RelaxFactor'] = float_read(f.readline().split()[0])
         fst['DT_UJac'] = float_read(f.readline().split()[0])
         fst['UJacSclFact'] = float_read(f.readline().split()[0])
 

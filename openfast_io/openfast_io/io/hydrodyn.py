@@ -71,10 +71,14 @@ class HydroDynIO(ModuleIO):
         hd['NBody']       = int_read(f.readline().split()[0])
         hd['NBodyMod']    = int_read(f.readline().split()[0])
 
-        pot_strings = read_array(f, hd['NBody'], str)
-        pot_strings = [os.path.normpath(os.path.join(os.path.split(hd_file)[0], ps)) for ps in pot_strings]
-        hd['PotFile']      = pot_strings
-        hd['WAMITULEN']    = read_array(f, hd['NBody'], array_type=float)
+        if hd['NBodyMod'] == 1:
+            hd['PotFile']   = [os.path.normpath(os.path.join(os.path.split(hd_file)[0], quoted_read(f.readline().split()[0])))]
+            hd['WAMITULEN'] = [float_read(f.readline().split()[0])]
+        else:
+            pot_strings = read_array(f, hd['NBody'], str)
+            pot_strings = [os.path.normpath(os.path.join(os.path.split(hd_file)[0], ps)) for ps in pot_strings]
+            hd['PotFile']   = pot_strings
+            hd['WAMITULEN'] = read_array(f, hd['NBody'], array_type=float)
         hd['PtfmRefxt']    = read_array(f, hd['NBody'], array_type=float)
         hd['PtfmRefyt']    = read_array(f, hd['NBody'], array_type=float)
         hd['PtfmRefzt']    = read_array(f, hd['NBody'], array_type=float)
@@ -83,6 +87,13 @@ class HydroDynIO(ModuleIO):
         hd['PtfmCOBxt']    = read_array(f, hd['NBody'], array_type=float)
         hd['PtfmCOByt']    = read_array(f, hd['NBody'], array_type=float)
         hd['NAddDOF']      = read_array(f, hd['NBody'], array_type=int)
+        if hd['NBodyMod'] == 1:
+            hd['FKMod'] = int_read(f.readline().split()[0])
+        else:
+            hd['FKMod'] = read_array(f, hd['NBody'], array_type=int)
+        geo_strings = read_array(f, hd['NBody'], str)
+        geo_strings = [os.path.normpath(os.path.join(os.path.split(hd_file)[0], gs)) for gs in geo_strings]
+        hd['GeoFile'] = geo_strings
 
         # 2ND-ORDER FLOATING PLATFORM FORCES
         f.readline()
@@ -109,7 +120,6 @@ class HydroDynIO(ModuleIO):
         # STRIP THEORY OPTIONS
         f.readline()
         hd['WaveDisp'] = int_read(f.readline().split()[0])
-        hd['AMMod']    = int_read(f.readline().split()[0])
         hd['HstMod']   = int_read(f.readline().split()[0])
 
         # AXIAL COEFFICIENTS
@@ -422,6 +432,11 @@ class HydroDynIO(ModuleIO):
             ]:
                 f.write('{:<22} {:<11} {:}'.format(', '.join([f'{val}' for val in hd[arr_key]]), label, desc + '\n'))
 
+            fkmod = hd['FKMod']
+            f.write('{:<22} {:<11} {:}'.format(', '.join([f'{val}' for val in fkmod]) if isinstance(fkmod, list) else fkmod, 'FKMod', '- Nonlinear Froude-Krylov and hydrostatic load model (switch)\n'))
+            geofile = hd['GeoFile']
+            f.write('{:<22} {:<11} {:}'.format('"{}"'.format('", "'.join(geofile) if isinstance(geofile, list) else geofile), 'GeoFile', '- Geometry file for nonlinear Froude-Krylov and hydrostatic load integration\n'))
+
             f.write('---------------------- 2ND-ORDER FLOATING PLATFORM FORCES ----------------------\n')
             f.write('{:<22} {:<11} {:}'.format(hd['MnDrift'], 'MnDrift', '- Mean-drift 2nd-order forces\n'))
             f.write('{:<22} {:<11} {:}'.format(hd['NewmanApp'], 'NewmanApp', '- Newman approximation\n'))
@@ -457,8 +472,7 @@ class HydroDynIO(ModuleIO):
                     f.write(ln)
 
             f.write('---------------------- STRIP THEORY OPTIONS --------------------------------------\n')
-            f.write('{:<22d} {:<11} {:}'.format(hd['WaveDisp'], 'WaveDisp', '- Wave kinematics method (switch)\n'))
-            f.write('{:<22d} {:<11} {:}'.format(hd['AMMod'], 'AMMod', '- Added-mass force method (switch)\n'))
+            f.write('{:<22d} {:<11} {:}'.format(hd['WaveDisp'], 'WaveDisp', '- Method of displacing strip-theory members and joints (switch)\n'))
             f.write('{:<22d} {:<11} {:}'.format(hd['HstMod'], 'HstMod', '- Hydrostatic loads method (switch)\n'))
 
             # AXIAL COEFFICIENTS

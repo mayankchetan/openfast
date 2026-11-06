@@ -112,6 +112,9 @@ class AeroDynIO(ModuleIO):
         ad['TwrPotent']     = int(f.readline().split()[0])
         ad['TwrShadow']     = int(f.readline().split()[0])
         ad['TwrAero']       = bool_read(f.readline().split()[0])
+        ad['GSPotent']      = int(f.readline().split()[0])
+        ad['GSShadow']      = int(f.readline().split()[0])
+        ad['GSAero']        = bool_read(f.readline().split()[0])
         ad['CavitCheck']    = bool_read(f.readline().split()[0])
         ad['NacelleDrag']   = bool_read(f.readline().split()[0])
         ad['CompAA']        = bool_read(f.readline().split()[0])
@@ -230,6 +233,39 @@ class AeroDynIO(ModuleIO):
             ad['TwrCb'][i]   = data[4]
             ad['TwrCp'][i]   = data[5]
             ad['TwrCa'][i]   = data[6]
+
+        # Generalized support structure joints
+        f.readline()
+        ad['NumGSJoints']    = int(f.readline().split()[0])
+        f.readline(); f.readline()
+        for k in ('GSJointID', 'GSJointXi', 'GSJointYi', 'GSJointZi'):
+            ad[k] = [None] * ad['NumGSJoints']
+        for i in range(ad['NumGSJoints']):
+            data = [float(val) for val in f.readline().split()]
+            ad['GSJointID'][i] = int(data[0])
+            ad['GSJointXi'][i] = data[1]
+            ad['GSJointYi'][i] = data[2]
+            ad['GSJointZi'][i] = data[3]
+
+        # Generalized support structure members
+        f.readline()
+        ad['NumGSMembers']   = int(f.readline().split()[0])
+        f.readline(); f.readline()
+        for k in ('GSMemberID', 'GSMJointID1', 'GSMJointID2', 'GSMDia1', 'GSMDia2',
+                  'GSMCd1', 'GSMCd2', 'GSMTI1', 'GSMTI2', 'GSMDiv'):
+            ad[k] = [None] * ad['NumGSMembers']
+        for i in range(ad['NumGSMembers']):
+            data = [float(val) for val in f.readline().split()]
+            ad['GSMemberID'][i]  = int(data[0])
+            ad['GSMJointID1'][i] = int(data[1])
+            ad['GSMJointID2'][i] = int(data[2])
+            ad['GSMDia1'][i]     = data[3]
+            ad['GSMDia2'][i]     = data[4]
+            ad['GSMCd1'][i]      = data[5]
+            ad['GSMCd2'][i]      = data[6]
+            ad['GSMTI1'][i]      = data[7]
+            ad['GSMTI2'][i]      = data[8]
+            ad['GSMDiv'][i]      = data[9]
 
         # Outputs
         f.readline()
@@ -354,6 +390,9 @@ class AeroDynIO(ModuleIO):
         f.write('{:<22d} {:<11} {:}'.format(ad['TwrPotent'], 'TwrPotent', '- Type tower influence on wind based on potential flow around the tower (switch) {0=none, 1=baseline potential flow, 2=potential flow with Bak correction}\n'))
         f.write('{:<22d} {:<11} {:}'.format(ad['TwrShadow'], 'TwrShadow', '- Calculate tower influence on wind based on downstream tower shadow (switch) {0=none, 1=Powles model, 2=Eames model}\n'))
         f.write('{!s:<22} {:<11} {:}'.format(ad['TwrAero'], 'TwrAero', '- Calculate tower aerodynamic loads? (flag)\n'))
+        f.write('{:<22d} {:<11} {:}'.format(ad['GSPotent'], 'GSPotent', '- Type of general support structure influence on wind based on potential flow around the member (switch) {0=none, 1=baseline potential flow, 2=potential flow with Bak correction}\n'))
+        f.write('{:<22d} {:<11} {:}'.format(ad['GSShadow'], 'GSShadow', '- Calculate general support structure influence on wind based on downstream shadow (switch) {0=none, 1=Powles model, 2=Eames model}\n'))
+        f.write('{!s:<22} {:<11} {:}'.format(ad['GSAero'], 'GSAero', '- Calculate general support structure aerodynamic loads? (flag)\n'))
         f.write('{!s:<22} {:<11} {:}'.format(ad['CavitCheck'], 'CavitCheck', '- Perform cavitation check? (flag) [UA_Mod must be 0 when CavitCheck=true]\n'))
         f.write('{!s:<22} {:<11} {:}'.format(ad['NacelleDrag'], 'NacelleDrag', '- Include Nacelle Drag effects? (flag)\n'))
         f.write('{!s:<22} {:<11} {:}'.format(ad['CompAA'], 'CompAA', '- Flag to compute AeroAcoustics calculation [used only when Wake_Mod = 1 or 2]\n'))
@@ -438,6 +477,23 @@ class AeroDynIO(ModuleIO):
                 ad['TwrCb'], ad['TwrCp'], ad['TwrCa']):
             f.write('{: 2.15e} {: 2.15e} {: 2.15e} {: 2.15e} {: 2.15e} {: 2.15e} {: 2.15e} \n'.format(
                 TwrElev, TwrDiam, TwrCd, TwrTI, TwrCb, TwrCp, TwrCa))
+        f.write('======  Generalized Support Structure Joints ========================================================\n')
+        f.write('{:<22d} {:<11} {:}'.format(ad['NumGSJoints'], 'NumGSJoints', '- Number of general support structure joints used in the analysis  (-)\n'))
+        f.write('GSJointID      GSJointXi       GSJointYi       GSJointZi\n')
+        f.write('(-)            (m)             (m)             (m)\n')
+        for GSJointID, GSJointXi, GSJointYi, GSJointZi in zip(
+                ad['GSJointID'], ad['GSJointXi'], ad['GSJointYi'], ad['GSJointZi']):
+            f.write('{:<14d} {: 2.15e} {: 2.15e} {: 2.15e}\n'.format(
+                int(GSJointID), GSJointXi, GSJointYi, GSJointZi))
+        f.write('======  Generalized Support Structure Members =======================================================\n')
+        f.write('{:<22d} {:<11} {:}'.format(ad['NumGSMembers'], 'NumGSMembers', '- Number of general support structure members used in the analysis  (-)\n'))
+        f.write('GSMemberID     GSMJointID1     GSMJointID2     GSMDia1         GSMDia2         GSMCd1          GSMCd2          GSMTI1          GSMTI2          GSMDiv\n')
+        f.write('(-)            (-)             (-)             (m)             (m)             (-)             (-)             (-)             (-)             (m)\n')
+        for GSMemberID, GSMJointID1, GSMJointID2, GSMDia1, GSMDia2, GSMCd1, GSMCd2, GSMTI1, GSMTI2, GSMDiv in zip(
+                ad['GSMemberID'], ad['GSMJointID1'], ad['GSMJointID2'], ad['GSMDia1'], ad['GSMDia2'],
+                ad['GSMCd1'], ad['GSMCd2'], ad['GSMTI1'], ad['GSMTI2'], ad['GSMDiv']):
+            f.write('{:<14d} {:<15d} {:<15d} {: 2.15e} {: 2.15e} {: 2.15e} {: 2.15e} {: 2.15e} {: 2.15e} {: 2.15e}\n'.format(
+                int(GSMemberID), int(GSMJointID1), int(GSMJointID2), GSMDia1, GSMDia2, GSMCd1, GSMCd2, GSMTI1, GSMTI2, GSMDiv))
         f.write('======  Outputs  ====================================================================================\n')
         f.write('{!s:<22} {:<11} {:}'.format(ad['SumPrint'], 'SumPrint', '- Generate a summary file listing input options and interpolated properties to "<rootname>.AD.sum"?  (flag)\n'))
         f.write('{:<22d} {:<11} {:}'.format(ad['NBlOuts'], 'NBlOuts', '- Number of blade node outputs [0 - 9] (-)\n'))
@@ -861,6 +917,7 @@ class AeroDynIO(ModuleIO):
         ad['OLAF']['DiffusionMethod'] = int_read(f.readline().split()[0])
         ad['OLAF']['RegDeterMethod']  = int_read(f.readline().split()[0])
         ad['OLAF']['RegFunction']     = int_read(f.readline().split()[0])
+        ad['OLAF']['RegFunctionPart'] = int_read(f.readline().split()[0])
         ad['OLAF']['WakeRegMethod']   = int_read(f.readline().split()[0])
         ad['OLAF']['WakeRegFactor']   = float(f.readline().split()[0])
         ad['OLAF']['WingRegFactor']   = float(f.readline().split()[0])
@@ -910,7 +967,8 @@ class AeroDynIO(ModuleIO):
         f.write('------------------- WAKE REGULARIZATIONS AND DIFFUSION -----------------------------------------\n')
         f.write('{:<22} {:<11} {:}'.format(ad['OLAF']['DiffusionMethod'], 'DiffusionMethod', '- Diffusion method to account for viscous effects {0: None, 1: Core Spreading, "default": 0}\n'))
         f.write('{:<22} {:<11} {:}'.format(ad['OLAF']['RegDeterMethod'], 'RegDeterMethod', '- Method to determine the regularization parameters {0:  Manual, 1: Optimized, 2: Chord, 3: Span, default: 0 }\n'))
-        f.write('{:<22} {:<11} {:}'.format(ad['OLAF']['RegFunction'], 'RegFunction', '- Viscous diffusion function {0: None, 1: Rankine, 2: LambOseen, 3: Vatistas, 4: Denominator, "default": 3} (switch)\n'))
+        f.write('{:<22} {:<11} {:}'.format(ad['OLAF']['RegFunction'], 'RegFunction', '- Segment regularization function {0: None, 1: Rankine, 2: LambOseen, 3: Vatistas, 4: Denominator, "default": 3} (switch)\n'))
+        f.write('{:<22} {:<11} {:}'.format(ad['OLAF']['RegFunctionPart'], 'RegFunctionPart', '- Particle regularization function {0: None, 1: Exponential, 2: Compact, "default": 2} [only if VelocityMethod=2,3] (switch)\n'))
         f.write('{:<22} {:<11} {:}'.format(ad['OLAF']['WakeRegMethod'], 'WakeRegMethod', '- Wake regularization method {1: Constant, 2: Stretching, 3: Age, default: 3} (switch)\n'))
         f.write('{:<22} {:<11} {:}'.format(ad['OLAF']['WakeRegFactor'], 'WakeRegFactor', '- Wake regularization factor (m)\n'))
         f.write('{:<22} {:<11} {:}'.format(ad['OLAF']['WingRegFactor'], 'WingRegFactor', '- Wing regularization factor (m)\n'))

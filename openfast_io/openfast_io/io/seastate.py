@@ -112,6 +112,7 @@ class SeaStateIO(ModuleIO):
         ss['CurrNSDir'] = float_read(f.readline().split()[0])
         ss['CurrDIV']   = float_read(f.readline().split()[0])
         ss['CurrDIDir'] = float_read(f.readline().split()[0])
+        ss['CurrFile']  = quoted_read(f.readline().split()[0])
 
         # MacCamy-Fuchs
         f.readline()
@@ -228,6 +229,7 @@ class SeaStateIO(ModuleIO):
             f.write('{:<22} {:<11} {:}'.format(ss['CurrNSDir'], 'CurrNSDir', '- Near-surface current heading (deg)\n'))
             f.write('{:<22} {:<11} {:}'.format(ss['CurrDIV'], 'CurrDIV', '- Depth-independent current velocity (m/s)\n'))
             f.write('{:<22} {:<11} {:}'.format(ss['CurrDIDir'], 'CurrDIDir', '- Depth-independent current heading (deg)\n'))
+            f.write('{:<22} {:<11} {:}'.format('"' + ss['CurrFile'] + '"', 'CurrFile', '- User-defined current profile file [used only when CurrMod=3]\n'))
 
             f.write('---------------------- MacCamy-Fuchs Diffraction Model -------------------------\n')
             f.write('{:<22} {:<11} {:}'.format(ss['MCFD'], 'MCFD', '- MacCamy-Fuchs member radius\n'))
