@@ -130,7 +130,7 @@ def read_MainInput(fst_vt, *, FAST_directory, FAST_InputFile):
     fst_vt['Fst']['Twr_Kdmp']   = f.readline().split()[0]
     fst_vt['Fst']['Bld_Kdmp']   = f.readline().split()[0]
     fst_vt['Fst']['NLinTimes']  = int(f.readline().split()[0])
-    fst_vt['Fst']['LinTimes']   = read_array(f, fst_vt['Fst']['NLinTimes'], array_type=float) 
+    fst_vt['Fst']['LinTimes']   = read_array(f, None, split_val='LinTimes', array_type=float)[:fst_vt['Fst']['NLinTimes']] 
     fst_vt['Fst']['LinInputs']  = f.readline().split()[0]
     fst_vt['Fst']['LinOutputs'] = f.readline().split()[0]
     fst_vt['Fst']['LinOutJac']  = f.readline().split()[0]

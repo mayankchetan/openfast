@@ -46,6 +46,26 @@ def readline_filterComments(f):
                 read = False
     return line
 
+def readline_skipBlank(f):
+    """
+    Return the next line that is not blank (comment lines are NOT filtered, unlike readline_filterComments).
+    Used right before reading a section-separator line, so a stray blank line left in a deck
+    (e.g. after a zero-count list) does not get mistaken for the separator.
+
+    Args:
+    f: file handle
+
+    Returns:
+    line: next line in the file that is not blank (not stripped of trailing content).
+    Returns '' at end of file.
+    """
+    while True:
+        raw_line = f.readline()
+        if raw_line == '':  # true EOF
+            return ''
+        if raw_line.strip() != '':
+            return raw_line
+
 def readline_ignoreComments(f, char = '#'): # see line 64 in NWTC_IO.f90
     """
     returns line before comment character

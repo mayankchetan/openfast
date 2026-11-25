@@ -175,7 +175,7 @@ def read_MoorDyn(fst_vt, moordyn_file):
 
             data_line = readline_filterComments(f).split()
             while data_line[0] and data_line[0][:3] != '---': # OpenFAST searches for ---, so we'll do the same
-                fst_vt['MoorDyn']['Rod_ID'].append(data_line[0])
+                fst_vt['MoorDyn']['Rod_ID'].append(int(data_line[0]))
                 fst_vt['MoorDyn']['Rod_Type'].append(data_line[1])
                 fst_vt['MoorDyn']['Rod_Attachment'].append(data_line[2])
                 fst_vt['MoorDyn']['Xa'].append(float(data_line[3]))
@@ -328,7 +328,7 @@ def read_MoorDyn(fst_vt, moordyn_file):
                 if option_name.upper() == 'WATERKIN':
                     fst_vt['MoorDyn']['WaterKin'] = option_value.strip('"')
                     WaterKin_file = os.path.normpath(os.path.join(os.path.dirname(moordyn_file), fst_vt['MoorDyn']['WaterKin']))
-                    if fst_vt['MoorDyn']['WaterKin'].upper() not in ['0','UNUSED']:
+                    if fst_vt['MoorDyn']['WaterKin'].upper() not in ['0','UNUSED','SEASTATE']:
                         read_WaterKin(fst_vt, WaterKin_file)
 
                 fst_vt['MoorDyn']['option_values'].append(float_read(option_value.strip('"'))) # some options values can be strings or floats

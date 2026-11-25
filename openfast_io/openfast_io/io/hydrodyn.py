@@ -18,7 +18,7 @@
 # limitations under the License.
 #*********************************************************************************************************************************
 
-from openfast_io.parsing import bool_read, float_read, int_read, quoted_read, read_array
+from openfast_io.parsing import bool_read, float_read, int_read, quoted_read, read_array, readline_skipBlank
 from openfast_io.io.outlist import get_outlist, read_outlist
 import os
 import re
@@ -115,7 +115,7 @@ def read_HydroDyn(fst_vt, hd_file):
         fst_vt['HydroDyn']['AxFDLoFSc'][i] = float_read(ln[6])
 
     #MEMBER JOINTS
-    f.readline()
+    readline_skipBlank(f)
     fst_vt['HydroDyn']['NJoints']    = int_read(f.readline().split()[0])
     fst_vt['HydroDyn']['JointID']    = [None]*fst_vt['HydroDyn']['NJoints']
     fst_vt['HydroDyn']['Jointxi']    = [None]*fst_vt['HydroDyn']['NJoints']
@@ -135,7 +135,7 @@ def read_HydroDyn(fst_vt, hd_file):
         fst_vt['HydroDyn']['JointOvrlp'][i] = int(ln[5])
 
     #CIRCULAR MEMBER CROSS-SECTION PROPERTIES
-    f.readline()
+    readline_skipBlank(f)
     fst_vt['HydroDyn']['NPropSetsCyl'] = int_read(f.readline().split()[0])
     fst_vt['HydroDyn']['CylPropSetID'] = [None]*fst_vt['HydroDyn']['NPropSetsCyl']
     fst_vt['HydroDyn']['CylPropD']     = [None]*fst_vt['HydroDyn']['NPropSetsCyl']
@@ -149,7 +149,7 @@ def read_HydroDyn(fst_vt, hd_file):
         fst_vt['HydroDyn']['CylPropThck'][i]  = float(ln[2])
 
     #RECTANGULAR MEMBER CROSS-SECTION PROPERTIES
-    f.readline()
+    readline_skipBlank(f)
     fst_vt['HydroDyn']['NPropSetsRec'] = int_read(f.readline().split()[0])
     fst_vt['HydroDyn']['RecPropSetID'] = [None]*fst_vt['HydroDyn']['NPropSetsRec']
     fst_vt['HydroDyn']['RecPropA']     = [None]*fst_vt['HydroDyn']['NPropSetsRec']
@@ -165,7 +165,7 @@ def read_HydroDyn(fst_vt, hd_file):
         fst_vt['HydroDyn']['RecPropThck'][i]  = float(ln[3])
 
     #SIMPLE CIRCULAR-MEMBER HYDRODYNAMIC COEFFICIENTS
-    f.readline()
+    readline_skipBlank(f)
     f.readline()
     f.readline()
     ln = f.readline().split()
