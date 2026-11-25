@@ -32,11 +32,15 @@ def readline_filterComments(f):
     f: file handle
 
     Returns:
-    line: next line in the file that is not a comment or empty
+    line: next line in the file that is not a comment or empty.
+    Returns '' at end of file.
     """
     read = True
     while read:
-        line = f.readline().strip()
+        raw_line = f.readline()
+        if raw_line == '':  # true EOF: f.readline() returns '' forever past EOF, unlike a blank line which still has '\n'
+            return ''
+        line = raw_line.strip()
         if len(line)>0:
             if line[0] != '!':
                 read = False

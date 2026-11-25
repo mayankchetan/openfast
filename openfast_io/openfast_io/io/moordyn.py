@@ -342,7 +342,7 @@ def read_MoorDyn(fst_vt, moordyn_file):
 
             data_line = readline_filterComments(f)
 
-            while (data_line[0] and data_line[0][:3] != '---') and not ('END' in data_line): # OpenFAST searches for --- and END, so we'll do the same
+            while (data_line[0] and data_line[:3] != '---') and not ('END' in data_line): # OpenFAST searches for --- and END, so we'll do the same
 
                 if '"' in data_line:
                     pattern = r'"?(.*?)"?'    # grab only the text between quotes
