@@ -572,7 +572,7 @@ def read_WaterKin(fst_vt, WaterKin_file):
     fst_vt['WaterKin']['CurrentMod']  = int_read(f.readline().split()[0])
     # depending on CurrentMod, the rest of the WaterKin input file changes
     if fst_vt['WaterKin']['CurrentMod'] == 2: # user provided depths 
-        fst_vt['WaterKin']['current_Z_type'] = int_read(f.readline().split()[0])
+        fst_vt['WaterKin']['current_Z_Type'] = int_read(f.readline().split()[0])
         fst_vt['WaterKin']['current_Z_Grid']  = read_array(f,None,split_val='-',array_type=float)
     elif fst_vt['WaterKin']['CurrentMod'] == 1: # user provided depths and current speeds
         f.readline()
@@ -613,7 +613,7 @@ def write_WaterKin(fst_vt, WaterKin_file):
         f.write('(m)           (m/s)         (m/s)\n')
         if fst_vt['WaterKin']['z-depth']:
             for i in range(len(fst_vt['WaterKin']['z-depth'])):
-                f.write('{:.3f} {:.3f} {:.3f}'.format(fst_vt['WaterKin']['z-depth'][i], fst_vt['WaterKin']['x-current'][i], fst_vt['WaterKin']['y-current'][i]))
+                f.write('{:.3f} {:.3f} {:.3f}\n'.format(fst_vt['WaterKin']['z-depth'][i], fst_vt['WaterKin']['x-current'][i], fst_vt['WaterKin']['y-current'][i]))
     f.write('--------------------- need this line ------------------\n')
 
     f.flush()
