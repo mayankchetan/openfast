@@ -67,6 +67,9 @@ subroutine FAST_SolverInit(p_FAST, p, m, GlueModData, GlueModMaps, Turbine, ErrS
    integer(IntKi), allocatable               :: modIDs(:), modInds(:), iMod(:)
    logical                                   :: SrvDOpt1
 
+   ErrStat = ErrID_None
+   ErrMsg = ''
+
    !----------------------------------------------------------------------------
    ! Initialize data in TC structure
    !----------------------------------------------------------------------------
@@ -221,6 +224,37 @@ subroutine FAST_SolverInit(p_FAST, p, m, GlueModData, GlueModMaps, Turbine, ErrS
       end if
    end do
 
+   ! Guard against correction passes with modules whose misc/parameter state is not replay-safe
+   if (p%NumCrctn > 0) then
+      do i = 1, size(GlueModData)
+         select case (GlueModData(i)%ID)
+         case (Module_MD)
+            if (Turbine%MD%p%nFails > 0) then
+               call SetErrStat(ErrID_Fatal, 'NumCrctn > 0 is not supported with MoorDyn line-failure triggers.', &
+                               ErrStat, ErrMsg, RoutineName)
+               return
+            end if
+         case (Module_AD)
+            if (GlueModData(i)%Ins == 1 .and. GlueModData(i)%SubSteps > 1 .and. &
+                Turbine%AD%p%Wake_Mod == WakeMod_FVW) then
+               call SetErrStat(ErrID_Fatal, 'NumCrctn > 0 is not supported with OLAF (Wake_Mod = 3) when AD sub-stepping is active.', &
+                               ErrStat, ErrMsg, RoutineName)
+               return
+            end if
+         case (Module_SrvD)
+            if (GlueModData(i)%SubSteps > 1 .and. Turbine%SrvD%p(GlueModData(i)%Ins)%UseBladedInterface) then
+               call SetErrStat(ErrID_Fatal, 'NumCrctn > 0 is not supported with Bladed DLLs when SrvD sub-stepping is active.', &
+                               ErrStat, ErrMsg, RoutineName)
+               return
+            end if
+         case (Module_Orca)
+            call SetErrStat(ErrID_Warn, 'OrcaFlex reuses the DLL results from the first call at each time step; corrections can still change acceleration-dependent loads.', &
+                            ErrStat, ErrMsg, RoutineName)
+            if (ErrStat >= AbortErrLev) return
+         end select
+      end do
+   end if
+
    !----------------------------------------------------------------------------
    ! Set solve flags and combine relevant modules into Solver module
    !----------------------------------------------------------------------------
@@ -293,14 +327,14 @@ subroutine FAST_SolverInit(p_FAST, p, m, GlueModData, GlueModMaps, Turbine, ErrS
    m%StateCurr%a = 0.0_R8Ki
 
    ! Allocate Jacobian matrix, RHS/X matrix, Pivot array
-   call AllocAry(m%J11, p%NumQ, p%NumQ, "m%J11", ErrStat, ErrMsg); if (Failed()) return
-   call AllocAry(m%J12, p%NumQ, p%NumUT, "m%J12", ErrStat, ErrMsg); if (Failed()) return
-   call AllocAry(m%J21, p%NumUT, p%NumQ, "m%J21", ErrStat, ErrMsg); if (Failed()) return
-   call AllocAry(m%J22, p%NumU, p%NumU, "m%J22", ErrStat, ErrMsg); if (Failed()) return
-   call AllocAry(m%Tan, p%NumQ, p%NumQ, "m%Tan", ErrStat, ErrMsg); if (Failed()) return
-   call AllocAry(m%Mod%Lin%J, p%NumJ, p%NumJ, "m%J", ErrStat, ErrMsg); if (Failed()) return
-   call AllocAry(m%XB, p%NumJ, 1, "m%XB", ErrStat, ErrMsg); if (Failed()) return
-   call AllocAry(m%IPIV, p%NumJ, "m%IPIV", ErrStat, ErrMsg); if (Failed()) return
+   call AllocAry(m%J11, p%NumQ, p%NumQ, "m%J11", ErrStat2, ErrMsg2); if (Failed()) return
+   call AllocAry(m%J12, p%NumQ, p%NumUT, "m%J12", ErrStat2, ErrMsg2); if (Failed()) return
+   call AllocAry(m%J21, p%NumUT, p%NumQ, "m%J21", ErrStat2, ErrMsg2); if (Failed()) return
+   call AllocAry(m%J22, p%NumU, p%NumU, "m%J22", ErrStat2, ErrMsg2); if (Failed()) return
+   call AllocAry(m%Tan, p%NumQ, p%NumQ, "m%Tan", ErrStat2, ErrMsg2); if (Failed()) return
+   call AllocAry(m%Mod%Lin%J, p%NumJ, p%NumJ, "m%J", ErrStat2, ErrMsg2); if (Failed()) return
+   call AllocAry(m%XB, p%NumJ, 1, "m%XB", ErrStat2, ErrMsg2); if (Failed()) return
+   call AllocAry(m%IPIV, p%NumJ, "m%IPIV", ErrStat2, ErrMsg2); if (Failed()) return
    m%Mod%Lin%J = 0.0_R8Ki
    if (p%NumQ > 0) then
       call Eye2D(m%Tan, ErrStat2, ErrMsg2); if (Failed()) return
@@ -1257,9 +1291,11 @@ subroutine FAST_SolverStep(n_t_global, t_initial, p, m, GlueModData, GlueModMaps
    integer(IntKi)             :: n_t_global_next   ! n_t_global + 1
    integer(IntKi)             :: i, j, k
    integer(IntKi)             :: iMod
-   logical                    :: JacFresh          ! Jacobian was built at the start of this step
-   integer(IntKi)             :: iInputSaved       ! Index of saved inputs in module input arrays
-   logical                    :: RestartStep       ! Restart step from prediction after convergence failure
+   type(TC_State)             :: StateInit         ! Solver states at start of Newton loop for ModCoupling=3 restart
+   real(R8Ki), allocatable    :: u_init(:)         ! Packed inputs at start of Newton loop for ModCoupling=3 restart
+   logical                    :: JacFresh          ! Jacobian was built at the start of the current pass
+   logical                    :: HasStateInit      ! StateInit has been initialized in this step
+   logical                    :: ConvFailed        ! Newton failed even with fresh Jacobian; stop correction passes
    real(R8Ki)                 :: RotDiff(3, 3)
 
    ErrStat = ErrID_None
@@ -1276,36 +1312,11 @@ subroutine FAST_SolverStep(n_t_global, t_initial, p, m, GlueModData, GlueModMaps
    ! Decrement number of time steps before updating the Jacobian
    m%UJacStepsRemain = m%UJacStepsRemain - 1
 
-   ! Flag indicating that the Jacobian in use was built at the start of this
-   ! step, i.e. on the first convergence iteration of the prediction pass.
-   ! Restarting the step would rebuild the same Jacobian at the same point and
-   ! repeat the same iterations, so a restart is only done while this is false.
-   JacFresh = .false.
-
    ! Init counters for number of Jacobian updates and number of convergence iterations
    NumUJac = 0
    TotalIter = 0
-
-   ! Initialize convergence error and step restart flag
    ConvError = 0.0_R8Ki
-   RestartStep = .false.
-
-   !----------------------------------------------------------------------------
-   ! Save inputs extrapolated to next time step
-   !----------------------------------------------------------------------------
-
-   ! Index in the module input arrays where the inputs are saved
-   iInputSaved = FAST_InputIndexSaved(Turbine%p_FAST%InterpOrder)
-
-   ! If the step can be restarted after a convergence failure, save the inputs
-   ! of all modules, which have been extrapolated to the next time step and not
-   ! yet modified by the solver, so they can be restored on restart.
-   if (p%ModCoupling == TightCouplingAdaptive) then
-      do i = 1, size(GlueModData)
-         call FAST_CopyInput(GlueModData(i), Turbine, INPUT_CURR, iInputSaved, MESH_UPDATECOPY, ErrStat2, ErrMsg2)
-         if (Failed()) return
-      end do
-   end if
+   HasStateInit = .false.
 
    !----------------------------------------------------------------------------
    ! Prediction and Correction Iterations
@@ -1319,17 +1330,17 @@ subroutine FAST_SolverStep(n_t_global, t_initial, p, m, GlueModData, GlueModMaps
    ! pass, advances the loosely coupled modules again using those results, and
    ! continues the convergence iterations from the converged solution.
    !
-   ! If the convergence iterations fail and the Jacobian can be updated
-   ! (adaptive Jacobian updates), the results of all passes are discarded and
-   ! the step is restarted from the prediction with a new Jacobian. A restart
-   ! is not a correction and does not count towards the number of corrections.
-   ! The step is not restarted if its Jacobian was already built at the start
-   ! of the step, because the restart would repeat the same iterations; this
-   ! also limits a step to one restart.
+   ! If convergence iterations fail and the Jacobian was not built at the start
+   ! of the current pass (adaptive Jacobian updates), the Newton unknowns are
+   ! restored to their pre-Newton values and the Newton loop is restarted with a
+   ! fresh Jacobian. If convergence still fails, a warning is issued and any
+   ! remaining correction passes are skipped.
 
    ! Loop through prediction and correction iterations
    CorrIter = 0
    do while (CorrIter <= p%NumCrctn)
+
+      ConvFailed = .false.
 
       !-------------------------------------------------------------------------
       ! TC: Predict states (prediction pass only)
@@ -1488,8 +1499,23 @@ subroutine FAST_SolverStep(n_t_global, t_initial, p, m, GlueModData, GlueModMaps
       ! Convergence Iterations
       !-------------------------------------------------------------------------
 
+      ! Snapshot initial Newton state and packed inputs for ModCoupling=3 restart
+      JacFresh = .false.
+      if (p%ModCoupling == TightCouplingAdaptive .and. p%NumJ > 0) then
+         if (.not. HasStateInit) then
+            call Glue_CopyTC_State(m%StatePred, StateInit, MESH_NEWCOPY, ErrStat2, ErrMsg2)
+            if (Failed()) return
+            HasStateInit = .true.
+         else
+            call Glue_CopyTC_State(m%StatePred, StateInit, MESH_UPDATECOPY, ErrStat2, ErrMsg2)
+            if (Failed()) return
+         end if
+         if (allocated(m%Mod%Lin%u)) u_init = m%Mod%Lin%u
+      end if
+
       ! Loop through convergence iterations
-      do ConvIter = 0, p%MaxConvIter
+      ConvIter = 0
+      do while (ConvIter <= p%MaxConvIter)
 
          ! Increment total number of convergence iterations in step
          TotalIter = TotalIter + 1
@@ -1531,34 +1557,37 @@ subroutine FAST_SolverStep(n_t_global, t_initial, p, m, GlueModData, GlueModMaps
                                ErrStat, ErrMsg, RoutineName)
                return
 
-            ! If the Jacobian was not built at the start of this step, it may be
-            ! out of date, so restart the step with a new Jacobian. The restart
-            ! builds the Jacobian at the start of the step, which sets JacFresh,
-            ! so the step is restarted at most once.
+            ! If the Jacobian was not built at the start of this pass, restore the
+            ! pre-Newton state and inputs and restart only the Newton loop with a
+            ! fresh Jacobian.
             else if (.not. JacFresh) then
 
-               ! Set counter to trigger a Jacobian update on the first
-               ! convergence iteration after the step is restarted
-               m%UJacIterRemain = 0
+               call Glue_CopyTC_State(StateInit, m%StatePred, MESH_UPDATECOPY, ErrStat2, ErrMsg2)
+               if (Failed()) return
+               if (allocated(u_init)) m%Mod%Lin%u = u_init
 
-               ! Set flag to restart the step from the prediction
-               RestartStep = .true.
+               call TransferNewtonState()
+               if (ErrStat >= AbortErrLev) return
+
+               m%UJacIterRemain = 0
+               JacFresh = .true.
+               ConvIter = 0
+               cycle
 
             else
 
-               ! Otherwise, the Jacobian was built at the start of this step (on
-               ! schedule, on the first step, or by a restart) and a restart would
-               ! repeat the same iterations, so display warning that convergence
-               ! failed and move to next step
+               ! Otherwise, Jacobian was already built at the start of this pass,
+               ! warn and stop further correction passes on unconverged states
                call SetErrStat(ErrID_Warn, "Failed to converge in "//trim(Num2LStr(p%MaxConvIter))// &
                                " iterations on step "//trim(Num2LStr(n_t_global_next))// &
                                " (error="//trim(Num2LStr(ConvError))// &
                                ", tolerance="//trim(Num2LStr(p%ConvTol))//"). "// &
                                "Solution will continue but may be invalid.", &
                                ErrStat, ErrMsg, RoutineName)
+               ConvFailed = .true.
             end if
 
-            ! Exit convergence loop to restart the step, next correction iteration, or next step
+            ! Exit convergence loop
             exit
          end if
 
@@ -1604,8 +1633,8 @@ subroutine FAST_SolverStep(n_t_global, t_initial, p, m, GlueModData, GlueModMaps
             call BuildJacobianTC(p, m, GlueModMaps, t_global_next, STATE_PRED, Turbine, ErrStat2, ErrMsg2)
             if (Failed()) return
 
-            ! Jacobian is up to date if it was built at the start of the step
-            if (CorrIter == 0 .and. ConvIter == 0) JacFresh = .true.
+            ! Jacobian is up to date if it was built at the start of the pass
+            if (ConvIter == 0) JacFresh = .true.
          end if
 
          !----------------------------------------------------------------------
@@ -1666,60 +1695,11 @@ subroutine FAST_SolverStep(n_t_global, t_initial, p, m, GlueModData, GlueModMaps
          ! TC and Option 1: Transfer updated states and inputs to modules
          !----------------------------------------------------------------------
 
-         do i = 1, size(m%Mod%ModData)
-            associate (ModData => m%Mod%ModData(i))
+         call TransferNewtonState()
+         if (ErrStat >= AbortErrLev) return
 
-               ! Transfer States to linearization array
-               call TransferQtoX(ModData, m%StatePred, m%Mod%Lin%x)
-
-               ! Transfer states and inputs to modules
-               call FAST_SetOP(ModData, INPUT_CURR, STATE_PRED, Turbine, ErrStat2, ErrMsg2, &
-                               x_op=ModData%Lin%x, x_glue=m%Mod%Lin%x, &
-                               u_op=ModData%Lin%u, u_glue=m%Mod%Lin%u)
-               if (Failed()) return
-
-               ! Transfer accelerations to BeamDyn
-               ! if (ModData%ID == Module_BD) then
-               !    call SetBDAccel(ModData, m%StatePred, Turbine%BD%OtherSt(ModData%Ins, STATE_PRED))
-               ! end if
-
-            end associate
-         end do
+         ConvIter = ConvIter + 1
       end do
-
-      !-------------------------------------------------------------------------
-      ! Restart step after convergence failure
-      !-------------------------------------------------------------------------
-
-      ! If the convergence iterations failed and the Jacobian is to be updated,
-      ! discard the results of this step so far and start over from the prediction.
-      ! The states are reset to the current step by the prediction; the inputs
-      ! must also be restored, because they hold the last iterate of the failed
-      ! convergence iterations, which would be a poor starting point for the
-      ! restarted step and for the new Jacobian.
-      if (RestartStep) then
-
-         ! Clear restart flag
-         RestartStep = .false.
-
-         ! The restarted step builds its Jacobian on the first convergence
-         ! iteration; set the flag here so the step cannot be restarted again
-         JacFresh = .true.
-
-         ! Reset mesh remap
-         call FAST_ResetRemapFlags(GlueModData, GlueModMaps, Turbine, ErrStat2, ErrMsg2)
-         if (Failed()) return
-
-         ! Restore the inputs of all modules to the values extrapolated to the next time step
-         do i = 1, size(GlueModData)
-            call FAST_CopyInput(GlueModData(i), Turbine, iInputSaved, INPUT_CURR, MESH_UPDATECOPY, ErrStat2, ErrMsg2)
-            if (Failed()) return
-         end do
-
-         ! Restart from the prediction
-         CorrIter = 0
-         cycle
-      end if
 
       !-------------------------------------------------------------------------
       ! Post convergence
@@ -1737,7 +1717,14 @@ subroutine FAST_SolverStep(n_t_global, t_initial, p, m, GlueModData, GlueModMaps
       ! Reset mesh remap
       call FAST_ResetRemapFlags(GlueModData, GlueModMaps, Turbine, ErrStat2, ErrMsg2)
       if (Failed()) return
+
+      if (ConvFailed) exit
    end do
+
+   if (HasStateInit) then
+      call Glue_DestroyTC_State(StateInit, ErrStat2, ErrMsg2)
+      if (Failed()) return
+   end if
 
    !----------------------------------------------------------------------------
    ! Set Outputs
@@ -1748,6 +1735,32 @@ subroutine FAST_SolverStep(n_t_global, t_initial, p, m, GlueModData, GlueModMaps
    Turbine%y_FAST%DriverWriteOutput(3) = real(NumUJac, ReKi)      ! NumUJac
 
 contains
+   subroutine TransferNewtonState()
+      integer(IntKi) :: idx
+      logical :: has_x, has_u
+      do idx = 1, size(m%Mod%ModData)
+         associate (ModData => m%Mod%ModData(idx))
+            has_x = (ModData%Vars%Nx > 0) .and. allocated(ModData%Lin%x) .and. allocated(m%Mod%Lin%x)
+            has_u = (ModData%Vars%Nu > 0) .and. allocated(ModData%Lin%u) .and. allocated(m%Mod%Lin%u)
+            if (has_x) call TransferQtoX(ModData, m%StatePred, m%Mod%Lin%x)
+            if (has_x .and. has_u) then
+               call FAST_SetOP(ModData, INPUT_CURR, STATE_PRED, Turbine, ErrStat2, ErrMsg2, &
+                               x_op=ModData%Lin%x, x_glue=m%Mod%Lin%x, &
+                               u_op=ModData%Lin%u, u_glue=m%Mod%Lin%u)
+            else if (has_x) then
+               call FAST_SetOP(ModData, INPUT_CURR, STATE_PRED, Turbine, ErrStat2, ErrMsg2, &
+                               x_op=ModData%Lin%x, x_glue=m%Mod%Lin%x)
+            else if (has_u) then
+               call FAST_SetOP(ModData, INPUT_CURR, STATE_PRED, Turbine, ErrStat2, ErrMsg2, &
+                               u_op=ModData%Lin%u, u_glue=m%Mod%Lin%u)
+            else
+               ErrStat2 = ErrID_None
+            end if
+            if (Failed()) return
+         end associate
+      end do
+   end subroutine
+
    logical function Failed()
       if (ErrStat2 /= ErrID_None) call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
       Failed = ErrStat >= AbortErrLev

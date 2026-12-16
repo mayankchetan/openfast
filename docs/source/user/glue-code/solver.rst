@@ -55,9 +55,10 @@ All solver parameters are set in the main OpenFAST input file
      - Maximum number of Newton convergence iterations per time step before the
        solver declares convergence failure.  Typical value: **20**.
        With ``ModCoupling=2`` or ``1``, a fatal error is issued on failure;
-       with ``ModCoupling=3`` the step is first restarted with a new Jacobian,
-       unless the Jacobian was already built at the start of the step, before
-       a warning is emitted.
+       with ``ModCoupling=3`` the Newton loop is first restarted with a new
+       Jacobian, unless the Jacobian was already built at the start of the
+       current pass, before a warning is emitted and remaining correction passes
+       are skipped.
    * - ``ConvTol``
      - real
      - Convergence tolerance.  The iteration stops when the root-mean-square
@@ -187,7 +188,8 @@ Each Newton iteration then solves for an acceleration increment
 
 The loosely coupled modules are advanced using the predicted states, before
 the Newton iterations, so the accuracy of the prediction sets the accuracy of
-that coupling when no correction passes are used.
+that coupling when no correction passes are used.  Check time-step sensitivity
+when explicit loads are stiff or strongly damped.
 
 At the initial time, after the initial input-output solve, the accelerations
 :math:`\dot{v}_0` of the tight-coupling modules are calculated from their
@@ -302,21 +304,21 @@ Jacobian update strategy
    On convergence failure the solver returns a fatal error immediately.
 
 ``ModCoupling = 3`` (adaptive updates)
-   If the convergence loop fails, the step is restarted with a new Jacobian:
-   the tight-coupling states are predicted again from the current step, the
-   inputs of all modules are restored to the values extrapolated to the next
-   step (saved at the start of the step), and the Jacobian is rebuilt on the
-   first iteration.  A restart is not a correction pass and does not count
-   towards ``NumCrctn``.
+   If the convergence loop fails, the Newton loop is restarted with a new
+   Jacobian: the pre-Newton tight-coupling states and packed solve inputs
+   are restored, the loosely coupled module updates from the current pass are
+   retained, and the Jacobian is rebuilt on the first iteration.  A restart is
+   not a correction pass and does not count towards ``NumCrctn``.
 
-   A restart starts from the same states and inputs as the failed attempt, so
-   it only helps when the Jacobian was out of date.  The step is therefore not
-   restarted if its Jacobian was already built on the first iteration of the
-   step (on the first time step, on a scheduled update, or by a restart),
-   which also limits each step to one restart.  In that case, or if the
-   restarted step still does not converge, a non-fatal warning is issued and
-   the simulation proceeds.  The first time step is not treated differently
-   from any other step.
+   A restart starts from the same Newton states and inputs as the failed
+   attempt, so it only helps when the Jacobian was out of date.  The Newton
+   loop is therefore not restarted if its Jacobian was already built on the
+   first iteration of the current pass (on the first time step, on a scheduled
+   update, or by a restart), which limits each pass to one retry.  In that
+   case, or if the restarted loop still does not converge, a non-fatal warning
+   is issued, any remaining correction passes are skipped, and the simulation
+   proceeds.  The first time step is not treated differently from any other
+   step.
 
 Per-module Jacobian contributions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
